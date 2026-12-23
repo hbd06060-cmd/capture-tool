@@ -632,16 +632,26 @@ def activate_window(hwnd):
 
 
 def send_wheel(x, y, clicks):
-    """(x, y) 지점에 마우스 휠 신호를 보낸다. clicks>0 이면 아래로."""
+    """(x, y) 지점에 마우스 휠 신호를 보낸다. clicks>0 이면 아래로.
+
+    한 칸(120)씩 나눠 보낸다. 한 번에 큰 값을 보내면 한 칸으로만 치는
+    프로그램이 있다. 1 보다 작은 값(0.25 등)은 그만큼 조금 굴린다.
+    """
     if not IS_WIN:
         return False
     set_cursor_pos(x, y)
-    data = ctypes.c_ulong(int(-WHEEL_DELTA * clicks) & 0xFFFFFFFF)
-    inp = INPUT()
-    inp.type = INPUT_MOUSE
-    inp.mi = MOUSEINPUT(0, 0, data.value, MOUSEEVENTF_WHEEL, 0, None)
-    sent = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-    return sent == 1
+    left = int(round(-WHEEL_DELTA * clicks))
+    ok = left != 0
+    while left:
+        delta = max(-WHEEL_DELTA, min(WHEEL_DELTA, left))
+        left -= delta
+        inp = INPUT()
+        inp.type = INPUT_MOUSE
+        inp.mi = MOUSEINPUT(0, 0, delta & 0xFFFFFFFF, MOUSEEVENTF_WHEEL,
+                            0, None)
+        ok = user32.SendInput(1, ctypes.byref(inp),
+                              ctypes.sizeof(INPUT)) == 1 and ok
+    return ok
 
 
 KEYEVENTF_KEYUP = 0x0002

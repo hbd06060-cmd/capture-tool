@@ -1,304 +1,275 @@
 # -*- coding: utf-8 -*-
-"""여러 장의 캡처를 세로로 이어붙인다 (스크롤 캡처용).
+"""여러 장의 캡처를 세로로 이어붙인다 (스크롤 캡처용). 외부 라이브러리 없이 동작한다.
 
-각 줄(row)을 짧은 지문(signature)으로 바꾼 뒤 지문 배열을 비교해
-두 장이 몇 픽셀 겹치는지 찾는다. 외부 라이브러리 없이 동작한다.
+v1.12 에서 비교 방식을 바꿨다.
+  예전에는 '줄 전체' 를 지문 하나로 만들어 비교했다. 그래서 고정된 옆
+  메뉴나 움직이는 광고가 한쪽에 조금만 있어도 모든 줄이 어긋난 것으로
+  보여 이어붙이기가 통째로 실패했다.
+  이제는 한 줄을 여러 칸으로 나눠 칸마다 지문을 만들고, 각 칸이
+  "나는 몇 픽셀 내려갔다" 고 투표하게 한다. 제자리인 칸(옆 메뉴)과
+  제멋대로 바뀌는 칸(광고)은 투표에 영향을 주지 못한다.
 """
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 
-MIN_MATCH_ROWS = 24   # 겹친다고 인정할 최소 줄 수
-QUANT = 0xF8          # 하위 3비트를 버려 미세한 차이를 무시
-MATCH_RATIO = 0.70    # 이 비율 이상 줄이 같으면 겹친 것으로 본다
-SAMPLE_TARGET = 160   # 한 번 판정할 때 훑어볼 줄 수
-MIN_VARIETY = 5       # 맞은 줄들이 이만큼은 서로 달라야 (빈 화면 오인 방지)
-HINT_RANGE = 26       # 앞 장에서 찾은 이동폭 근처를 먼저 살펴볼 범위
-GOOD_ENOUGH = 0.92    # 근처에서 이만큼 맞으면 전체를 다시 훑지 않는다
-NO_SCROLL = 0.98      # 밀지 않아도 이만큼 같으면 더 안 내려간 것으로 본다
-MIN_OVERLAP_RATIO = 0.12  # 두 장이 최소 이만큼은 겹쳐야 이어붙인다
-STILL_RATIO = 0.985   # 이만큼 같으면 화면이 멈춘 것으로 본다
+CELL_WIDTH = 40           # 칸 하나의 대략적인 너비 (px)
+MIN_CELLS, MAX_CELLS = 4, 24
+MIN_OVERLAP_ROWS = 16     # 두 장이 최소 이만큼은 겹쳐야 한다
+MIN_OVERLAP_RATIO = 0.06
+MIN_EVIDENCE = 16         # '같이 내려갔다' 는 칸이 최소 이만큼
+MIN_EVIDENCE_RATIO = 0.08 # 무늬 있는 칸 가운데 이 비율 이상
+MIN_AGREE = 0.5           # 움직인 칸 가운데 이 비율 이상이 같은 폭이어야
+MIN_VARIETY = 5           # 맞은 칸들의 종류 (빈 화면 오인 방지)
+CANDIDATES = 10           # 투표 상위 몇 개를 꼼꼼히 확인할지
+SAME_RATIO = 0.9          # 이만큼 제자리면 '안 내려감'
+STILL_RATIO = 0.985       # 이만큼 같으면 화면이 멈춘 것으로 본다
+MAX_HEIGHT = 32000        # 결과 그림의 최대 높이 (Qt 가 그릴 수 있는 한계)
+
+_QUANT_TABLE = bytes(i & 0xF8 for i in range(256))   # 미세한 색 차이는 무시
 
 
-_QUANT_TABLE = bytes(i & QUANT for i in range(256))
-SCROLLBAR_MARGIN = 22     # 오른쪽 끝(스크롤바 자리)은 비교에서 뺀다
+class Signature:
+    """그림 한 장의 지문. cells[칸][줄] = 그 자리 픽셀들의 해시."""
+
+    __slots__ = ("height", "cells", "marks")
+
+    def __init__(self, height, cells):
+        self.height = height
+        self.cells = cells
+        # 바로 윗줄과 달라지는 줄만 단서가 된다 (민무늬 배경은 어디에나 맞는다)
+        self.marks = [[r for r in range(1, height) if col[r] != col[r - 1]]
+                      for col in cells]
 
 
-def row_signatures(image: QImage):
-    """이미지의 각 줄을 정수 지문으로 바꾼 목록.
-
-    v1.9 까지는 한 줄에서 24개 점만 뽑아 봤다. 글자가 얇고 띄엄띄엄한
-    화면에서는 그 점들이 거의 흰 바탕에 떨어져 서로 다른 줄이 똑같아
-    보였고, 그래서 겹친 자리를 못 찾거나 엉뚱한 자리에 붙였다.
-    이제는 줄 전체(스크롤바 자리 제외)를 지문으로 만든다.
-    """
+def signature(image: QImage) -> Signature:
     if image.isNull():
-        return []
+        return Signature(0, [])
     img = image.convertToFormat(QImage.Format_RGB32)
-    width, height = img.width(), img.height()
-    bpl = img.bytesPerLine()
-    try:
-        data = bytes(img.constBits())
-    except Exception:
-        data = bytes(img.bits())
-    data = data.translate(_QUANT_TABLE)       # 미세한 차이는 무시
-    right = width - SCROLLBAR_MARGIN if width > SCROLLBAR_MARGIN * 4 else width
-    start, end = 0, right * 4
-    return [hash(data[y * bpl + start:y * bpl + end]) for y in range(height)]
+    width, height, bpl = img.width(), img.height(), img.bytesPerLine()
+    data = bytes(img.constBits()).translate(_QUANT_TABLE)
+    count = max(1, min(width, max(MIN_CELLS,
+                                  min(MAX_CELLS, width // CELL_WIDTH))))
+    cells = []
+    for c in range(count):
+        start = width * c // count * 4
+        end = width * (c + 1) // count * 4
+        cells.append([hash(data[o + start:o + end])
+                      for o in range(0, bpl * height, bpl)])
+    return Signature(height, cells)
 
 
-def static_bands(signature_list):
-    """모든 장에서 똑같은 위쪽/아래쪽 띠의 높이 (고정 메뉴바·상태바).
+def similarity(a: Signature, b: Signature) -> float:
+    """두 장이 제자리에서 얼마나 같은지 (0~1). 화면이 멈췄는지 볼 때 쓴다.
 
-    웹페이지는 스크롤을 시작해야 고정 메뉴바가 나타나는 경우가 많다.
-    그래서 첫 장을 뺀 나머지로 먼저 재보고, 거기서 못 찾으면 전체로 본다.
+    무늬가 있는 자리만 센다. 배경까지 세면 글자가 드문 화면에서는
+    아직 움직이는 중인데도 멈춘 것처럼 보인다.
     """
-    if len(signature_list) >= 3:
-        top, bottom = _bands(signature_list[1:])
-        if top or bottom:
-            return top, bottom
-    return _bands(signature_list)
-
-
-def _bands(signature_list):
-    if len(signature_list) < 2:
-        return 0, 0
-    height = min(len(s) for s in signature_list)
-    if height < 10:
-        return 0, 0
-    first = signature_list[0]
-    top = 0
-    while top < height // 3:
-        value = first[top]
-        if all(sig[top] == value for sig in signature_list[1:]):
-            top += 1
-        else:
-            break
-    bottom = 0
-    while bottom < height // 3:
-        value = first[height - 1 - bottom]
-        if all(sig[len(sig) - 1 - bottom] == value
-               for sig in signature_list[1:]):
-            bottom += 1
-        else:
-            break
-    # 한 줄짜리 우연한 일치는 무시
-    return (top if top >= 3 else 0), (bottom if bottom >= 3 else 0)
-
-
-def sticky_top(prev_sig, next_sig, shift):
-    """스크롤을 따라 내려오지 않은 위쪽 띠의 높이 (따라다니는 메뉴바).
-
-    static_bands 는 '모든 장에서 똑같은 줄' 만 고정 띠로 본다. 그런데
-    반투명 메뉴바(뒤로 내용이 비침), 스크롤하면 생기는 그림자, 크기가
-    바뀌는 메뉴바는 장마다 픽셀이 달라서 놓치고, 이어붙인 결과 중간에
-    메뉴바가 다시 끼어든다.
-    그래서 거꾸로 본다. shift 만큼 내려갔다면 새 장의 r 번째 줄은 앞 장의
-    r + shift 번째 줄과 같아야 한다. 그렇지 않은 줄은 스크롤을 따라오지
-    않은 것, 즉 고정 띠다.
-    """
-    height = min(len(prev_sig), len(next_sig))
-    if shift <= 0 or shift >= height:
-        return 0
-    limit = min(height // 3, height - shift)
-    last = 0
-    run = 0
-    for r in range(limit):
-        if next_sig[r] != prev_sig[r + shift]:
-            last = r + 1
-            run = 0
-        else:
-            run += 1
-            # 메뉴바 안의 빈 줄은 우연히 맞을 수 있으니 조금 더 본다.
-            # 한참 맞는 줄이 이어지면 거기부터는 내용이다.
-            if run >= MIN_MATCH_ROWS:
-                break
-    return last if last >= 3 else 0
-
-
-def _score(a, b, shift, step):
-    """shift 만큼 밀었을 때 몇 %의 줄이 같은지."""
-    overlap = len(a) - shift
-    hit = 0
-    total = 0
-    for index in range(0, overlap, step):
-        total += 1
-        if a[shift + index] == b[index]:
-            hit += 1
-    if total == 0:
-        return 0.0, 0
-    return hit / float(total), total
-
-
-def _variety(a, b, shift, step):
-    """맞은 줄들이 얼마나 서로 다른지 (빈 화면에서 헛맞는 것을 막는다)."""
-    overlap = len(a) - shift
-    seen = set()
-    # 건너뛰며 세면 글자가 드문 구간에서 종류가 모자라 보이므로 모든 줄을 본다
-    for index in range(0, overlap):
-        value = b[index]
-        if a[shift + index] == value:
-            seen.add(value)
-            if len(seen) >= MIN_VARIETY:
-                break
-    return len(seen)
-
-
-def similarity(a_sig, b_sig):
-    """두 장이 줄 단위로 얼마나 같은지 (0~1). 화면이 멈췄는지 볼 때 쓴다.
-
-    픽셀 하나까지 똑같아야 '멈췄다' 고 보면 깜빡이는 커서나 움직이는
-    광고 하나 때문에 영영 멈추지 않은 것으로 판단하게 된다.
-    """
-    height = min(len(a_sig), len(b_sig))
-    if height == 0:
+    if a.height != b.height or len(a.cells) != len(b.cells):
         return 0.0
-    step = max(1, height // (SAMPLE_TARGET * 2))
     total = hit = 0
-    for index in range(0, height, step):
-        total += 1
-        if a_sig[index] == b_sig[index]:
-            hit += 1
-    return hit / float(total)
+    for ca, cb, ma, mb in zip(a.cells, b.cells, a.marks, b.marks):
+        for marks in (ma, mb):
+            total += len(marks)
+            for r in marks:
+                if ca[r] == cb[r]:
+                    hit += 1
+    if total:
+        return hit / float(total)
+    return 1.0 if a.cells == b.cells else 0.0
 
 
-def find_shift(prev_sig, next_sig, top=0, bottom=0, min_shift=1, hint=None,
-               max_shift=None):
-    """prev 대비 next 가 몇 픽셀 내려갔는지 찾는다. 못 찾으면 None.
+def still_except_motion(prev, first, second):
+    """굴리지 않고 연달아 찍은 두 장(first, second)에서 저절로 바뀌는 자리
+    (광고·동영상)를 빼면 prev 와 같은 화면인지. 바닥에 닿았는지 볼 때 쓴다."""
+    if not prev.height == first.height == second.height:
+        return False
+    total = hit = 0
+    for cp, ca, cb, marks in zip(prev.cells, first.cells, second.cells,
+                                 second.marks):
+        for r in marks:
+            if ca[r] == cb[r]:
+                total += 1
+                hit += cp[r] == cb[r]
+    return total >= MIN_EVIDENCE and hit >= total * SAME_RATIO
 
-    줄이 전부 똑같아야 한다고 보면 고정 메뉴바나 스크롤바 하나에도
-    실패하므로, 일정 비율 이상만 맞으면 겹친 것으로 인정한다.
-    max_shift 를 주면 그보다 많이 내려간 경우는 보지 않는다
-    (겹친 부분이 너무 적으면 우연히 맞는 것을 막기 위해).
-    """
-    height = min(len(prev_sig), len(next_sig))
-    usable_end = height - bottom
-    if usable_end - top < MIN_MATCH_ROWS * 2:
+
+def _vote(prev, cur, cap):
+    """칸마다 같은 무늬를 찾아 이동폭에 투표한다. 흔한 무늬는 뺀다."""
+    votes = {}
+    for cp, cc, mp, mc in zip(prev.cells, cur.cells, prev.marks, cur.marks):
+        where = {}
+        for r in mp:
+            where.setdefault(cp[r], []).append(r)
+        for r in mc:
+            spots = where.get(cc[r])
+            if not spots or len(spots) > cap:
+                continue
+            weight = 1.0 / len(spots)
+            for p in spots:
+                votes[p - r] = votes.get(p - r, 0.0) + weight
+    votes.pop(0, None)
+    return votes
+
+
+def _evaluate(prev, cur, shift):
+    """shift 만큼 내려갔다고 볼 때 (맞는 칸, 안 맞는 칸, 전체 칸, 종류)."""
+    height = cur.height
+    good = bad = total = 0
+    seen = set()
+    for cp, cc, marks in zip(prev.cells, cur.cells, cur.marks):
+        for r in marks:
+            p = r + shift
+            if not 0 <= p < height:
+                continue
+            total += 1
+            value = cc[r]
+            moved = cp[p] == value
+            if cp[r] == value:
+                continue              # 제자리인 칸은 이동의 증거도 반증도 아니다
+            if moved:
+                good += 1
+                if len(seen) < MIN_VARIETY:
+                    seen.add(value)
+            else:
+                bad += 1
+    return good, bad, total, len(seen)
+
+
+def _fits_exactly(prev, cur, shift):
+    """겹치는 자리가 (민무늬까지 포함해) 거의 전부 같은지."""
+    rows = cur.height - shift
+    if shift <= 0 or rows < MIN_OVERLAP_ROWS:
+        return False
+    miss = sum(1 for cp, cc in zip(prev.cells, cur.cells)
+               for r in range(rows) if cp[r + shift] != cc[r])
+    return miss <= rows * len(cur.cells) * 0.002
+
+
+def find_shift(prev, cur, hint=None):
+    """prev 대비 cur 가 내려간 픽셀. 위로 올라갔으면 음수, 그대로면 0,
+    알 수 없으면 None. hint 는 이만큼 내려갔으리라는 짐작이다."""
+    height = cur.height
+    if height != prev.height or len(cur.cells) != len(prev.cells):
         return None
-    a = prev_sig[top:usable_end]
-    b = next_sig[top:usable_end]
-    limit = len(a)
-    step = max(1, limit // SAMPLE_TARGET)
-    # 겹친 부분이 최소한 이만큼은 있어야 믿는다
-    min_overlap = max(MIN_MATCH_ROWS, int(limit * MIN_OVERLAP_RATIO))
-    upper = limit - min_overlap
-    if max_shift is not None:
-        upper = min(upper, int(max_shift) + 1)
-
-    # 아예 안 내려간 경우를 먼저 걸러낸다 (바닥에 닿았을 때)
-    same_score, _total = _score(a, b, 0, step)
-    if same_score >= NO_SCROLL:
+    still = similarity(prev, cur)
+    if still >= 0.9999:
         return 0
-
-    state = {"shift": None, "score": 0.0}
-
-    def consider(shift):
-        score, total = _score(a, b, shift, step)
-        if total < 6:
-            return False
-        if score > state["score"] + 1e-9:
-            state["score"] = score
-            state["shift"] = shift
-        return score >= 0.995
-
-    def accept():
-        shift = state["shift"]
-        if shift is None:
-            return None
-        if _variety(a, b, shift, step) < MIN_VARIETY:
-            return None        # 거의 빈 화면 — 믿을 수 없다
-        return shift
-
-    # 같은 휠 조작이므로 앞 장에서 찾은 폭 근처일 가능성이 높다
-    if hint:
-        for delta in range(0, HINT_RANGE):
-            for shift in ({hint - delta, hint + delta} if delta
-                          else {hint}):
-                if min_shift <= shift < upper:
-                    if consider(shift):
-                        return _prefer_still(accept(), state["score"],
-                                             same_score)
-        if state["score"] >= GOOD_ENOUGH:
-            # 여기서 끝내면 전체를 훑지 않아도 된다
-            return _prefer_still(accept(), state["score"], same_score)
-
-    for shift in range(min_shift, upper):
-        if consider(shift):
-            return _prefer_still(accept(), state["score"], same_score)
-
-    if state["score"] < MATCH_RATIO:
-        # 어느 쪽으로도 잘 안 맞지만 거의 그대로라면 '안 내려감' 이다
-        return 0 if same_score >= STILL_WHEN_UNMATCHED else None
-    return _prefer_still(accept(), state["score"], same_score)
+    limit = height - max(MIN_OVERLAP_ROWS, int(height * MIN_OVERLAP_RATIO))
+    votes = _vote(prev, cur, 4)
+    if sum(votes.values()) < MIN_EVIDENCE:
+        votes = _vote(prev, cur, 40)       # 같은 모양이 반복되는 화면
+    ranked = sorted((s for s in votes if abs(s) <= limit),
+                    key=lambda s: -votes[s])[:CANDIDATES]
+    if hint and 0 < hint <= limit and hint not in ranked:
+        ranked.append(hint)
+    found = []
+    for shift in ranked:
+        good, bad, total, variety = _evaluate(prev, cur, shift)
+        if good < MIN_EVIDENCE or variety < MIN_VARIETY or \
+                good < total * MIN_EVIDENCE_RATIO:
+            continue
+        agree = good / float(good + bad)
+        if agree >= MIN_AGREE:
+            found.append((good - bad, agree, shift))
+    if found:
+        best = max(found)
+        if hint:
+            # 똑같은 모양이 반복되면 여러 폭이 다 맞는다 — 짐작에 가까운 쪽
+            equal = [f for f in found if f[1] >= max(0.98, best[1] - 0.005)]
+            if len(equal) > 1:
+                best = min(equal, key=lambda f: abs(f[2] - hint))
+        return best[2]
+    if still >= SAME_RATIO:
+        return 0
+    # 겹친 부분이 전부 여백이라 단서가 없을 때 — 짐작한 폭이 들어맞으면 믿는다
+    if hint and _fits_exactly(prev, cur, hint):
+        return hint
+    return None
 
 
-STILL_WHEN_UNMATCHED = 0.9
+def _fixed_bands(prev, cur, shift):
+    """스크롤을 따라오지 않은 위/아래 띠의 높이 (고정 메뉴바·쿠키 안내).
 
-
-def _prefer_still(shift, best_score, same_score):
-    """깜빡이는 커서처럼 몇 줄만 바뀐 화면을 '내려갔다' 로 착각하지 않게.
-
-    제자리(0) 로 볼 때 맞는 정도가, 내려갔다고 볼 때보다 못하지 않으면
-    내려가지 않은 것으로 본다.
+    shift 만큼 내려갔다면 새 장의 r 번째 줄은 앞 장의 r + shift 번째 줄과
+    같아야 한다. 그렇지 않은 줄은 고정 띠다. 옆 메뉴가 끼어들지 않게
+    실제로 움직인 칸들만 본다.
     """
-    if shift is None:
-        return 0 if same_score >= STILL_WHEN_UNMATCHED else None
-    if same_score >= STILL_WHEN_UNMATCHED and same_score >= best_score - 0.01:
-        return 0
-    return shift
+    height = cur.height
+    moving = []
+    for cp, cc, marks in zip(prev.cells, cur.cells, cur.marks):
+        good = bad = 0
+        for r in marks:
+            if r + shift < height and cp[r] != cc[r]:
+                if cp[r + shift] == cc[r]:
+                    good += 1
+                else:
+                    bad += 1
+        if good > 8 and good > bad * 2:
+            moving.append((cp, cc))
+    if not moving:
+        return 0, 0
+
+    limit = min(height // 2, height - shift)
+
+    def scan(pairs_at):
+        last = run = 0
+        for i in range(limit):
+            if any(a != b for a, b in pairs_at(i)):
+                last, run = i + 1, 0
+            else:
+                run += 1
+                if run >= 24:         # 한참 맞으면 거기부터는 내용이다
+                    break
+        return last if last >= 3 else 0
+
+    top = scan(lambda i: ((cc[i], cp[i + shift]) for cp, cc in moving))
+    end = height - 1
+    bottom = scan(lambda i: ((cp[end - i], cc[end - i - shift])
+                             for cp, cc in moving))
+    return top, bottom
 
 
 def compose(frames, shifts, top=0, bottom=0) -> QImage:
     """frames[0] 을 기준으로 shifts 만큼씩 내려 이어붙인다."""
-    frames = [f for f in frames if f is not None and not f.isNull()]
     if not frames:
         return QImage()
     if len(frames) == 1:
         return frames[0]
-    width = frames[0].width()
-    height = frames[0].height()
-    total = height + sum(shifts)
-    total = min(total, 32000)
+    width, height = frames[0].width(), frames[0].height()
+    total = min(height + sum(shifts), MAX_HEIGHT)
     out = QImage(width, total, QImage.Format_RGB32)
     out.fill(Qt.white)
     painter = QPainter(out)
     painter.drawImage(0, 0, frames[0])
     y = 0
-    for index in range(1, len(frames)):
-        y += shifts[index - 1]
-        frame = frames[index]
-        # 고정된 위쪽 띠는 다시 그리지 않는다
-        src_top = top if top else 0
-        src = QRect(0, src_top, width, frame.height() - src_top)
-        if y + src_top >= total:
+    for frame, shift in zip(frames[1:], shifts):
+        y += shift
+        # 고정된 위쪽 띠는 다시 그리지 않는다. 다만 앞 장의 내용이 끝나는
+        # 곳보다 아래에서 시작하면 틈이 생기므로 그만큼은 양보한다.
+        skip = max(0, min(top, height - bottom - shift))
+        if y + skip >= total:
             break
-        painter.drawImage(0, y + src_top, frame, src.x(), src.y(),
-                          src.width(), min(src.height(), total - y - src_top))
+        painter.drawImage(0, y + skip, frame, 0, skip, width,
+                          min(height - skip, total - y - skip))
     painter.end()
-    if bottom and len(frames) > 1:
-        # 마지막 장의 고정 아래 띠는 그대로 두고, 중간 장들의 것은 이미 덮였다
-        pass
     return out
 
 
 class Stitcher:
     """한 장 찍을 때마다 바로 맞춰 보며 이어붙인다.
 
-    예전에는 다 찍은 뒤에 한꺼번에 맞춰 봤다. 그러면 중간에 한 장이
-    안 맞았을 때, 그다음 장은 '두 칸 떨어진 장' 과 비교하게 되어
-    겹치는 부분이 없으니 뒤로 줄줄이 실패했다. 이제는 맞지 않는 장을
-    그 자리에서 알려 주므로, 찍는 쪽이 덜 굴려서 다시 찍을 수 있다.
+    맞지 않는 장은 붙이지 않고 그 자리에서 알려 주므로, 찍는 쪽이
+    덜 굴려서 다시 찍을 수 있다.
     """
 
-    FIRST, OK, SAME, FAIL = "first", "ok", "same", "fail"
+    FIRST, OK, SAME, BACK, FAIL = "first", "ok", "same", "back", "fail"
 
     def __init__(self):
         self.frames = []          # 이어붙이기에 쓰는 장들
-        self.signatures = []
         self.shifts = []          # frames[i+1] 이 frames[i] 보다 내려간 픽셀
-        self.hint = None
-        self.top = 0              # 지금까지 짐작한 고정 띠 (위 / 아래)
+        self.last = None          # 마지막으로 붙인 장의 지문
+        self.top = 0              # 고정 띠 (위 / 아래)
         self.bottom = 0
-        self.sticky = 0           # 스크롤을 따라오지 않은 위쪽 띠 (sticky_top)
         self.failures = 0
 
     def __len__(self):
@@ -307,92 +278,59 @@ class Stitcher:
     def usable_height(self):
         if not self.frames:
             return 0
-        return max(1, self.frames[-1].height() - self.top - self.bottom)
+        height = self.frames[-1].height()
+        return max(height // 4, height - self.top - self.bottom)
 
-    def compare(self, image, signature=None):
+    def total_height(self):
+        if not self.frames:
+            return 0
+        return self.frames[0].height() + sum(self.shifts)
+
+    def compare(self, image, sig=None, hint=None):
         """마지막 장과 비교만 한다. (상태, 이동폭, 지문)"""
-        sig = signature if signature is not None else row_signatures(image)
+        sig = sig if sig is not None else signature(image)
         if not self.frames:
             return self.FIRST, 0, sig
-        prev = self.signatures[-1]
-        if len(sig) != len(prev):
-            return self.FAIL, None, sig
-        top, bottom = _bands([prev, sig])
-        # 두 장만 보고 짐작한 띠는 넉넉하게 잡힐 수 있어 절반만 믿는다
-        top = max(self.top, top // 2)
-        bottom = max(self.bottom, bottom // 2)
-        shift = find_shift(prev, sig, top, bottom, hint=self.hint)
-        if shift is None:
-            # 따라다니는 메뉴바가 처음 나타났거나 반투명이면 위 띠를 못 찾아
-            # 메뉴바 줄들이 비교를 망친다. 위쪽을 더 빼고 다시 맞춰 본다.
-            height = len(sig)
-            for guess in (height // 8, height // 5):
-                if guess > top:
-                    shift = find_shift(prev, sig, guess, bottom,
-                                       hint=self.hint)
-                    if shift is not None:
-                        break
+        shift = find_shift(self.last, sig, hint)
         if shift is None:
             return self.FAIL, None, sig
-        if shift <= 0:
+        if shift == 0:
             return self.SAME, 0, sig
-        return self.OK, shift, sig
+        return (self.OK if shift > 0 else self.BACK), shift, sig
 
-    def add(self, image, signature=None):
-        """맞으면 붙이고 (상태, 이동폭) 을 돌려준다."""
-        status, shift, sig = self.compare(image, signature)
-        if status == self.FIRST:
-            self.frames.append(image)
-            self.signatures.append(sig)
-        elif status == self.OK:
-            self.sticky = max(self.sticky,
-                              sticky_top(self.signatures[-1], sig, shift))
-            self.frames.append(image)
-            self.signatures.append(sig)
+    def commit(self, image, status, shift, sig):
+        """compare 결과를 받아들여 실제로 붙인다."""
+        if status == self.OK:
+            top, bottom = _fixed_bands(self.last, sig, shift)
+            self.top = max(self.top, top)
+            self.bottom = max(self.bottom, bottom)
             self.shifts.append(shift)
-            self.hint = shift
-            if len(self.signatures) >= 3:
-                self.top, self.bottom = static_bands(self.signatures)
-            self.top = self._safe_top(max(self.top, self.sticky), self.bottom)
         elif status == self.FAIL:
             self.failures += 1
+        if status in (self.FIRST, self.OK):
+            self.frames.append(image)
+            self.last = sig
+
+    def add(self, image, sig=None, hint=None):
+        """맞으면 붙이고 (상태, 이동폭) 을 돌려준다."""
+        status, shift, sig = self.compare(image, sig, hint)
+        self.commit(image, status, shift, sig)
         return status, shift
-
-    def _safe_top(self, top, bottom):
-        """위 띠를 빼고도 장과 장 사이에 빈틈이 생기지 않게 줄인다.
-
-        각 장은 [top, 높이) 부분만 그려지므로, 가장 많이 내려간 폭이
-        그 부분보다 크면 사이에 흰 틈이 생긴다.
-        """
-        if not self.frames:
-            return top
-        height = self.frames[-1].height()
-        widest = max(self.shifts) if self.shifts else 0
-        return max(0, min(top, height - bottom - widest - 1))
 
     def offset_of_last(self):
         return sum(self.shifts)
 
     def result(self):
-        if not self.frames:
-            return QImage(), {"frames": 0, "shifts": [], "failures": 0}
-        if len(self.frames) == 1:
-            return self.frames[0], {"frames": 1, "shifts": [], "top": 0,
-                                    "bottom": 0, "failures": self.failures}
-        top, bottom = static_bands(self.signatures)
-        top = self._safe_top(max(top, self.sticky), bottom)
-        image = compose(self.frames, self.shifts, top, bottom)
+        image = compose(self.frames, self.shifts, self.top, self.bottom)
         return image, {"frames": len(self.frames),
-                       "shifts": list(self.shifts), "top": top,
-                       "bottom": bottom, "failures": self.failures}
+                       "shifts": list(self.shifts), "top": self.top,
+                       "bottom": self.bottom, "failures": self.failures}
 
 
 def stitch(frames):
     """캡처 목록을 이어붙인 이미지와 진단 정보를 돌려준다."""
-    frames = [f for f in frames if f is not None and not f.isNull()]
-    if not frames:
-        return QImage(), {"frames": 0}
     stitcher = Stitcher()
     for frame in frames:
-        stitcher.add(frame)
+        if frame is not None and not frame.isNull():
+            stitcher.add(frame)
     return stitcher.result()
