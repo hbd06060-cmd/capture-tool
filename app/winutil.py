@@ -719,7 +719,8 @@ FOF_NOERRORUI = 0x0400
 if IS_WIN:
 
     class SHFILEOPSTRUCTW(ctypes.Structure):
-        _pack_ = 1
+        # _pack_ 을 붙이면 안 된다. 1바이트 정렬은 32비트 윈도우에서만 맞고,
+        # 64비트에서는 주소 자리가 어긋나 프로그램이 통째로 튕긴다. (~v1.13.7)
         _fields_ = [("hwnd", ctypes.c_void_p),
                     ("wFunc", ctypes.c_uint),
                     ("pFrom", ctypes.c_wchar_p),
@@ -1032,3 +1033,31 @@ def set_start_menu(enabled, target, name="캡처도구"):
         return True
     except OSError:
         return False
+
+
+# --------------------------------------------- 설치된 앱 목록
+UNINSTALL_KEY = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+                 r"\CaptureTool")
+
+
+def sync_installed_version(folder, version):
+    """설정 > 앱 목록에 적힌 버전을 지금 버전으로 고친다.
+
+    설치 프로그램으로 깐 폴더일 때만 고친다. 스스로 업데이트하고 나면
+    목록에는 처음 깔았던 버전이 그대로 남기 때문이다.
+    """
+    if not IS_WIN:
+        return
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE) as key:
+            where = winreg.QueryValueEx(key, "InstallLocation")[0]
+            shown = winreg.QueryValueEx(key, "DisplayVersion")[0]
+            if os.path.normcase(os.path.normpath(where)) == \
+                    os.path.normcase(os.path.normpath(str(folder))) and \
+                    shown != version:
+                winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ,
+                                  version)
+    except Exception:
+        pass

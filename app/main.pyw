@@ -136,7 +136,34 @@ def _install_excepthook():
     sys.excepthook = hook
 
 
+def _ask_to_quit():
+    """이미 떠 있는 캡처도구에게 끄라고 하고, 꺼질 때까지 기다린다.
+
+    설치·제거 프로그램이 쓴다. 꺼졌거나 원래 없었으면 0, 아직 떠 있으면 1.
+    (저장하지 않은 편집창이 있으면 그쪽에서 먼저 물어본다)
+    """
+    import time
+    from PySide6.QtNetwork import QLocalSocket
+    asked = False
+    until = time.time() + 60
+    while time.time() < until:
+        socket = QLocalSocket()
+        socket.connectToServer(SERVER_NAME)
+        if not socket.waitForConnected(300):
+            return 0
+        if not asked:
+            asked = True
+            socket.write(b"quit")
+            socket.flush()
+            socket.waitForBytesWritten(300)
+        socket.disconnectFromServer()
+        time.sleep(0.4)
+    return 1
+
+
 def main():
+    if "--quit" in sys.argv:
+        return _ask_to_quit()
     _install_excepthook()
     _keep_trace()
 
@@ -196,9 +223,11 @@ def main():
 
         def on_ready():
             data = bytes(conn.readAll())
+            conn.disconnectFromServer()
             if b"capture" in data:
                 application.capture_region()
-            conn.disconnectFromServer()
+            elif data == b"quit":
+                application.quit()
 
         conn.readyRead.connect(on_ready)
 
