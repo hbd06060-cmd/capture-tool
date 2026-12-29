@@ -84,8 +84,8 @@ def _leave(code):
     죽는 일이 있고, 그러면 실행기가 '예상치 못하게 종료' 창을 띄운다.
     """
     if os.name == "nt":
+        import ctypes
         try:                 # 복사해 둔 것이 프로그램을 꺼도 남아 있게
-            import ctypes
             ctypes.windll.ole32.OleFlushClipboard()
         except Exception:
             pass
@@ -93,6 +93,15 @@ def _leave(code):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
+        except Exception:
+            pass
+    if os.name == "nt":
+        # os._exit 도 DLL 들의 뒷정리는 돌린다. 창과 스레드가 남은 채로 Qt 가
+        # 스스로를 치우다 죽으면 '예상치 못하게 종료' 로 보인다. 저장은 모두
+        # 끝났으니 뒷정리 없이 그 자리에서 끝낸다.
+        try:
+            ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1),
+                                                    int(code or 0))
         except Exception:
             pass
     os._exit(int(code or 0))

@@ -1595,6 +1595,12 @@ class CaptureApp(QObject):
 
     # ------------------------------------------------------------- 종료
     def quit(self):
+        # 저장하지 않은 편집창이 있으면 먼저 묻는다. 단축키와 트레이를 치운
+        # 뒤에 '취소' 를 누르면 껍데기만 남아 다시 부를 길이 없어진다.
+        for editor in list(self.editors):
+            if editor._asking or not editor.close():
+                self._relaunch_after_quit = False
+                return
         self._quitting = True
         if self.updates is not None:
             try:
