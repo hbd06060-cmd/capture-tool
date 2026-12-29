@@ -826,7 +826,7 @@ class CaptureApp(QObject):
             self._scroll_stitch_failed(captured)
             return
         self.last_image = image
-        window = self.open_editor(image, None)
+        window = self.open_editor(image, None, long_image=True)
         summary = "%d장을 이어붙였습니다 (%d × %d)" % (
             frames, image.width(), image.height())
         if note:
@@ -1035,8 +1035,8 @@ class CaptureApp(QObject):
             self.quick = None
 
     # ------------------------------------------------------------- 창 관리
-    def open_editor(self, image, saved_path=None):
-        window = EditorWindow(image, saved_path)
+    def open_editor(self, image, saved_path=None, long_image=False):
+        window = EditorWindow(image, saved_path, long_image=long_image)
         window.setWindowIcon(self.icon)
         window.pinRequested.connect(self.add_pin)
         window.ocrRequested.connect(self.run_ocr)
