@@ -198,6 +198,12 @@ class CaptureApp(QObject):
             self.qt_app.installTranslator(self._translator)
 
     def _join_start_menu(self):
+        if winutil.IS_WIN:               # 설치된 앱 목록의 버전도 맞춘다
+            import updater
+            winutil.sync_installed_version(updater.program_dir(), VERSION)
+        self._put_in_start_menu()
+
+    def _put_in_start_menu(self):
         """윈도우 검색에서 찾을 수 있게 시작 메뉴에 넣는다.
 
         폴더를 옮겼으면 새 위치로 고치고, 직접 지우셨으면 다시 만들지 않는다.
@@ -1595,6 +1601,12 @@ class CaptureApp(QObject):
 
     # ------------------------------------------------------------- 종료
     def quit(self):
+        # 저장하지 않은 편집창이 있으면 먼저 묻는다. 단축키와 트레이를 치운
+        # 뒤에 '취소' 를 누르면 껍데기만 남아 다시 부를 길이 없어진다.
+        for editor in list(self.editors):
+            if editor._asking or not editor.close():
+                self._relaunch_after_quit = False
+                return
         self._quitting = True
         if self.updates is not None:
             try:

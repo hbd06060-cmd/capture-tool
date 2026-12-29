@@ -539,6 +539,16 @@ def _version_in(config_py: Path):
 
 
 # ------------------------------------------------------------ 바꿔 끼우기
+def copy_file(source, to):
+    """내용과 날짜만 옮긴다. '인터넷에서 받은 파일' 꼬리표는 옮기지 않는다."""
+    shutil.copyfile(source, to)
+    try:
+        info = os.stat(source)
+        os.utime(to, ns=(info.st_atime_ns, info.st_mtime_ns))
+    except OSError:
+        pass
+
+
 def _planned_files(source: Path):
     """(새 파일, 프로그램 폴더 기준 상대 경로) 목록."""
     plan = []
@@ -580,7 +590,7 @@ for name in sorted(os.listdir(folder)):
 """
 
 
-def _try_start(source: Path):
+def _try_start(source: Path, python=None):
     """새 코드가 이 컴퓨터의 내장 파이썬에서 읽히는지 미리 본다.
 
     내장 파이썬에는 빠진 부품이 있어서, 새 코드가 그걸 부르면 바꿔 끼운 뒤에
@@ -589,7 +599,7 @@ def _try_start(source: Path):
     """
     try:
         result = subprocess.run(
-            [sys.executable, "-B", "-c", _TRY, str(source / "app")],
+            [str(python or sys.executable), "-B", "-c", _TRY, str(source / "app")],
             cwd=str(source), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -604,17 +614,20 @@ def _try_start(source: Path):
         % (lines[-1][:200] if lines else "코드 %s" % result.returncode))
 
 
-def install(source: Path):
+def install(source: Path, target_root=None, python=None):
     """새 파일을 프로그램 폴더에 덮어쓴다.
+
+    설치 프로그램은 자기 자신이 아닌 폴더를 바꾸므로, 바꿀 폴더와 거기 든
+    내장 파이썬을 따로 알려 준다.
 
     돌려주는 값: (바꾼 개수, 백업 폴더, 바꾸지 못한 파일 목록)
     중간에 실패하면 백업에서 모두 되돌리고 UpdateError 를 낸다.
     """
-    target_root = program_dir()
+    target_root = Path(target_root or program_dir())
     plan = _planned_files(source)
     if not plan:
         raise UpdateError("바꿀 파일을 찾지 못했습니다. 중단했습니다.")
-    _try_start(source)
+    _try_start(source, python)
 
     backup = _backup_dir()
     done = []        # 되돌릴 때 쓸 (상대경로, 원래 있었는지)
@@ -627,9 +640,9 @@ def install(source: Path):
             if existed:
                 keep = backup / relative
                 keep.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(destination, keep)
+                copy_file(destination, keep)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(new_file, destination)
+            copy_file(new_file, destination)
             done.append((relative, existed))
     except PermissionError as exc:
         _rollback(target_root, backup, done)
@@ -668,7 +681,7 @@ def _swap_launcher(fresh: Path, current: Path, backup: Path):
                 return True
             os.replace(current, keep)
             moved = True
-        shutil.copy2(fresh, current)
+        copy_file(fresh, current)
         return True
     except Exception:
         if moved:
@@ -685,7 +698,7 @@ def _rollback(target_root: Path, backup: Path, done):
         destination = target_root / relative
         try:
             if existed:
-                shutil.copy2(backup / relative, destination)
+                copy_file(backup / relative, destination)
             else:
                 destination.unlink(missing_ok=True)
         except Exception:

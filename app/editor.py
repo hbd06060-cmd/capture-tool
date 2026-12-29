@@ -1108,6 +1108,7 @@ class EditorWindow(QMainWindow):
         self.setWindowTitle("캡처 편집")
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.saved_path = saved_path
+        self._asking = False           # 닫을지 묻는 창이 떠 있는지
         self._saved_clean = saved_path is not None
         self._syncing = False          # 도구 막대 값을 맞추는 중인지
         self._hint_text = ""
@@ -2041,11 +2042,15 @@ class EditorWindow(QMainWindow):
     def closeEvent(self, event):
         self.canvas._commit_text_box()
         if self.canvas.is_modified() and not self._saved_clean:
-            answer = MessageBox.question(
-                self, "편집 내용",
-                "편집한 내용을 저장하지 않고 닫을까요?",
-                MessageBox.Save | MessageBox.Discard | MessageBox.Cancel,
-                MessageBox.Save)
+            self._asking = True
+            try:
+                answer = MessageBox.question(
+                    self, "편집 내용",
+                    "편집한 내용을 저장하지 않고 닫을까요?",
+                    MessageBox.Save | MessageBox.Discard | MessageBox.Cancel,
+                    MessageBox.Save)
+            finally:
+                self._asking = False
             if answer == MessageBox.Cancel:
                 event.ignore()
                 return

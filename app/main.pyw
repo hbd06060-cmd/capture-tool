@@ -84,8 +84,8 @@ def _leave(code):
     죽는 일이 있고, 그러면 실행기가 '예상치 못하게 종료' 창을 띄운다.
     """
     if os.name == "nt":
+        import ctypes
         try:                 # 복사해 둔 것이 프로그램을 꺼도 남아 있게
-            import ctypes
             ctypes.windll.ole32.OleFlushClipboard()
         except Exception:
             pass
@@ -93,6 +93,15 @@ def _leave(code):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
+        except Exception:
+            pass
+    if os.name == "nt":
+        # os._exit 도 DLL 들의 뒷정리는 돌린다. 창과 스레드가 남은 채로 Qt 가
+        # 스스로를 치우다 죽으면 '예상치 못하게 종료' 로 보인다. 저장은 모두
+        # 끝났으니 뒷정리 없이 그 자리에서 끝낸다.
+        try:
+            ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1),
+                                                    int(code or 0))
         except Exception:
             pass
     os._exit(int(code or 0))
@@ -127,7 +136,34 @@ def _install_excepthook():
     sys.excepthook = hook
 
 
+def _ask_to_quit():
+    """이미 떠 있는 캡처도구에게 끄라고 하고, 꺼질 때까지 기다린다.
+
+    설치·제거 프로그램이 쓴다. 꺼졌거나 원래 없었으면 0, 아직 떠 있으면 1.
+    (저장하지 않은 편집창이 있으면 그쪽에서 먼저 물어본다)
+    """
+    import time
+    from PySide6.QtNetwork import QLocalSocket
+    asked = False
+    until = time.time() + 60
+    while time.time() < until:
+        socket = QLocalSocket()
+        socket.connectToServer(SERVER_NAME)
+        if not socket.waitForConnected(300):
+            return 0
+        if not asked:
+            asked = True
+            socket.write(b"quit")
+            socket.flush()
+            socket.waitForBytesWritten(300)
+        socket.disconnectFromServer()
+        time.sleep(0.4)
+    return 1
+
+
 def main():
+    if "--quit" in sys.argv:
+        return _ask_to_quit()
     _install_excepthook()
     _keep_trace()
 
@@ -187,9 +223,11 @@ def main():
 
         def on_ready():
             data = bytes(conn.readAll())
+            conn.disconnectFromServer()
             if b"capture" in data:
                 application.capture_region()
-            conn.disconnectFromServer()
+            elif data == b"quit":
+                application.quit()
 
         conn.readyRead.connect(on_ready)
 
