@@ -3,9 +3,10 @@
 
 작은 것부터 큰 것 순서로 이런 층이 생긴다.
 
-    칸  →  내용 영역  →  창 전체  →  모니터 전체
+    칸 (작은 것 → 큰 것)  →  내용 영역  →  창 전체  →  모니터 전체
 
-'칸' 은 화면 그림을 보고 찾아낸 상자(edges.py)이고, '내용 영역' 은
+'칸' 은 화면 그림을 보고 찾아낸 상자(edges.py)로, 사진 → 사진과 제목 →
+그것을 담은 판처럼 여러 겹일 수 있다. '내용 영역' 은
 창 안에서 실제로 내용이 그려지는 부분이다. 크롬이라면 탭·주소창·북마크를
 뺀 웹 페이지 부분이 여기에 해당한다.
 
@@ -124,28 +125,31 @@ class RegionLadder:
         layer = self.window_at(point)
         return layer.on_title_bar(point) if layer is not None else False
 
-    def ladder_at(self, point, box=None):
-        """작은 것부터 [(사각형, 종류), ...]. 항상 하나 이상을 돌려준다."""
+    def ladder_at(self, point, boxes=()):
+        """작은 것부터 [(사각형, 종류), ...]. 항상 하나 이상을 돌려준다.
+
+        boxes 는 마우스를 감싸는 '칸' 들 (작은 것부터).
+        """
         steps = []
         layer = self.window_at(point)
         window_rect = layer.rect if layer is not None else None
 
-        if box is not None and not box.isEmpty():
+        for box in boxes:
+            if box.isEmpty():
+                continue
             # 창보다 크거나 창을 벗어나면 '칸' 으로 쓸모가 없다
-            usable = True
-            if window_rect is not None:
-                if not window_rect.contains(box.center()):
-                    usable = False
-                elif _area(box) >= _area(window_rect) * CONTENT_MAX_SHARE:
-                    usable = False
-            if usable:
-                steps.append((QRect(box), BOX))
+            if window_rect is not None and (
+                    not window_rect.contains(box.center()) or
+                    _area(box) >= _area(window_rect) * CONTENT_MAX_SHARE):
+                continue
+            steps.append((QRect(box), BOX))
 
         if layer is not None:
             content = layer.content_at(point)
             if content is not None:
                 steps.append((content, CONTENT))
             steps.append((QRect(layer.rect), WINDOW))
+        steps.sort(key=lambda step: _area(step[0]))    # 칸이 내용보다 클 수 있다
 
         screen = self.screen_at(point)
         if screen is not None:
@@ -161,10 +165,11 @@ class RegionLadder:
             cleaned.append((rect, kind))
         return cleaned or ([(screen, SCREEN)] if screen is not None else [])
 
-    def default_index(self, point, steps):
+    def default_index(self, point, steps, favorite=None):
         """기본으로 고를 층.
 
-        제목표시줄 위면 '창 전체', 그 밖에는 가장 안쪽(칸 또는 내용 영역).
+        제목표시줄 위면 '창 전체', 그 밖에는 favorite(가장 그럴듯한 칸),
+        그것도 없으면 가장 안쪽(칸 또는 내용 영역).
         ez캡처의 단위영역 캡처와 같은 느낌이 나도록 한 것이다.
         """
         if not steps:
@@ -173,7 +178,22 @@ class RegionLadder:
             for index, (_rect, kind) in enumerate(steps):
                 if kind == WINDOW:
                     return index
+        if favorite is not None:
+            for index, (rect, _kind) in enumerate(steps):
+                if same_rect(rect, favorite):
+                    return index
         return 0
+
+
+def step_from(steps, rect, delta):
+    """rect 를 잡고 있을 때 한 단계 넓은(+)/좁은(-) 층 번호. 없으면 None."""
+    area = _area(rect)
+    order = range(len(steps)) if delta > 0 else reversed(range(len(steps)))
+    for index in order:
+        other = steps[index][0]
+        if not same_rect(other, rect) and (_area(other) - area) * delta > 0:
+            return index
+    return None
 
 
 def pick(steps, index):
