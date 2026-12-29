@@ -29,7 +29,7 @@ class HotkeyDoctor(QDialog):
     def __init__(self, hwnd, status=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("단축키 진단")
-        self.resize(660, 560)
+        self.resize(780, 600)
         self._hwnd = int(hwnd)
         self._status = dict(status or {})
         self._rows = {}
@@ -85,12 +85,11 @@ class HotkeyDoctor(QDialog):
             row.setContentsMargins(0, 0, 0, 0)
 
             name = QLabel(HOTKEY_LABELS[action], line)
-            name.setMinimumWidth(150)
+            name.setFixedWidth(240)
             key = QLabel("", line)
-            key.setMinimumWidth(130)
-            key.setStyleSheet("font-family: Consolas, monospace;")
+            key.setFixedWidth(130)
             state = QLabel("", line)
-            state.setMinimumWidth(190)
+            state.setMinimumWidth(210)
             button = QPushButton("빈 키로 바꾸기", line)
             button.clicked.connect(
                 lambda _=False, a=action: self._fix_one(a))

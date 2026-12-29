@@ -1135,6 +1135,14 @@ class EditorWindow(QMainWindow):
         self.header = self._build_header()
         self.options = self._build_options()
         self.dock = self._build_dock()
+        # 두 막대의 너비를 같게 고정해 도구를 바꿔도 칸이 움직이지 않는다
+        width = max(self.dock.sizeHint().width(), self._widest_options())
+        self.options.setFixedSize(width, 58)
+        extra = width - self.dock.sizeHint().width()
+        tools = self.dock.findChildren(ui.IconButton)
+        for number, button in enumerate(tools):
+            more = extra // len(tools) + (number < extra % len(tools))
+            button.setFixedWidth(button.sizeHint().width() + more)
         column.addWidget(self.header)
         column.addWidget(self.scroll, 1)
         column.addWidget(self._centered(self.options, 62))
@@ -1315,7 +1323,8 @@ class EditorWindow(QMainWindow):
         row.addWidget(image)
         self.size_label = QLabel("", bar)
         self.size_label.setToolTip("그림 크기 (픽셀)")
-        theme.style(self.size_label, "color: @hint; margin-left: 6px;")
+        theme.style(self.size_label, "color: @hint;")
+        self.size_label.setFixedWidth(104)       # 크기가 바뀌어도 옆이 안 밀리게
         row.addWidget(self.size_label)
         row.addStretch(1)
 
@@ -1404,10 +1413,12 @@ class EditorWindow(QMainWindow):
         group(("rect", "ellipse"), self.fill_check)
 
         self.style_buttons = {}
-        for key, text, default in (("bold", "굵게", True),
-                                   ("italic", "기울임", False),
-                                   ("underline", "밑줄", False)):
-            button = ui.IconButton("", text, "soft", pill, height=28)
+        for key, tip, default in (("bold", "굵게", True),
+                                  ("italic", "기울임", False),
+                                  ("underline", "밑줄", False)):
+            button = ui.IconButton("", "가", "soft", pill, height=30)
+            button.look = key
+            button.setToolTip(tip)
             button.setCheckable(True)
             button.setChecked(default)
             button.toggled.connect(
@@ -1416,6 +1427,11 @@ class EditorWindow(QMainWindow):
         group(("text",), *self.style_buttons.values(), spacing=4)
 
         self.hint_label = label("")
+        # 도구마다 안내 길이가 달라도 그 옆의 단추 자리는 그대로
+        metrics = self.hint_label.fontMetrics()
+        self.hint_label.setMinimumWidth(8 + max(
+            metrics.horizontalAdvance(HINTS[kind])
+            for kind in ("mosaic", "blur", "crop")))
         self._hint_group = group(("select", "mosaic", "blur", "crop"),
                                  self.hint_label)
         self._hint_group.layout().setContentsMargins(6, 0, 6, 0)
@@ -1444,8 +1460,6 @@ class EditorWindow(QMainWindow):
         group(("crop",), self.crop_w, label("×"), self.crop_h, self.crop_ok,
               cancel, spacing=6)
 
-        self._crop_group = (self._groups[-1][1], self._groups[-1][2])
-
         # 고른 도형에만 쓰는 것들
         buttons = [ui.IconButton(icon, "", tone, pill, size=18, height=30)
                    .bind(action) for icon, action, tone in (
@@ -1453,8 +1467,22 @@ class EditorWindow(QMainWindow):
                        ("front", self.to_front, "plain"),
                        ("back", self.to_back, "plain"),
                        ("trash", self.remove_shape, "danger"))]
+        pill.row.addStretch(1)
         self._shape_group = group(None, *buttons, spacing=0)
         return pill
+
+    def _widest_options(self):
+        """어느 도구를 골라도 다 들어가는 너비."""
+        widest = 0
+        for kind in [tool[0] for tool in TOOLS]:
+            need = sum(holder.sizeHint().width() + 2
+                       for kinds, holder, _line in self._groups
+                       if kinds is not None and kind in kinds)
+            if kind in ("rect", "ellipse", "text", "pen", "arrow", "number"):
+                need += self._shape_group.sizeHint().width()
+            widest = max(widest, need)
+        margins = self.options.row.contentsMargins()
+        return widest + margins.left() + margins.right()
 
     # 맨 아래 — 도구 막대
     def _build_dock(self):
@@ -1521,9 +1549,6 @@ class EditorWindow(QMainWindow):
         active = rect is not None
         for widget in (self.crop_w, self.crop_h, self.crop_ok):
             widget.setEnabled(active)
-        if self.canvas.tool == "crop":        # 고르고 나면 안내는 치운다
-            self._hint_group.setVisible(not active)
-            self._crop_group[1].setVisible(not active)
         if not active:
             return
         self._syncing_crop = True
@@ -1548,6 +1573,7 @@ class EditorWindow(QMainWindow):
         """고른 도구나 도형에 필요한 것만 보여 준다."""
         shape = self.canvas.selected_shape()
         kind = shape.kind if shape is not None else self.canvas.tool
+        self.hint_label.setText(HINTS.get(kind, ""))
         first = True
         for kinds, holder, line in self._groups:
             on = shape is not None if kinds is None else kind in kinds
@@ -1556,7 +1582,7 @@ class EditorWindow(QMainWindow):
             first = first and not on
         for action in self._shape_actions:
             action.setEnabled(shape is not None)
-        self.hint_label.setText(HINTS.get(kind, ""))
+        self.options.row.activate()
         if kind == "crop":
             self._crop_changed(self.canvas.crop_rect)
 

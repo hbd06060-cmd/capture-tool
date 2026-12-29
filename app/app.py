@@ -1467,7 +1467,7 @@ class CaptureApp(QObject):
         dialog.exec()
 
     def _settings_applied(self):
-        if CONFIG["theme"] != theme.current():
+        if theme.known(CONFIG["theme"]) != theme.current():
             theme.switch(self.qt_app, CONFIG["theme"])
             self.icon = appicon.app_icon()
             self.qt_app.setWindowIcon(self.icon)

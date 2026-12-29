@@ -7,15 +7,15 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt, Signal
 from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
                            QPen)
 from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox,
-                               QFileDialog, QFormLayout, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton,
-                               QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QDialogButtonBox, QFileDialog, QFrame,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit,
+                               QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QScrollArea, QSpinBox, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 import theme
 import winutil
@@ -120,6 +120,24 @@ class ThemeCard(QAbstractButton):
         p.end()
 
 
+# 모든 탭이 함께 쓰는 치수. 탭을 옮겨도 제목·칸의 자리가 똑같도록
+# 화면마다 따로 정하지 않고 여기 값만 쓴다.
+PAGE_WIDTH = 650
+LABEL_WIDTH = 116            # 칸 이름이 차지하는 너비
+FIELD_HEIGHT = 32
+SPIN_WIDTH = 120
+
+
+class _WheelGuard(QObject):
+    """화면을 굴리다가 숫자나 목록 값이 바뀌지 않게 한다."""
+
+    def eventFilter(self, target, event):
+        if event.type() == QEvent.Wheel and not target.hasFocus():
+            event.ignore()
+            return True
+        return False
+
+
 class SettingsDialog(QDialog):
     applied = Signal()
     check_update_requested = Signal()
@@ -127,9 +145,13 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("캡처도구 설정")
-        self.setMinimumWidth(620)
+        self._guard = _WheelGuard(self)
         self._build()
         self._load()
+        # 어느 탭에서나 창 크기가 같게 고정한다. 넘치는 탭은 굴려서 본다
+        screen = self.screen()
+        room = screen.availableGeometry().height() - 60 if screen else 700
+        self.setFixedSize(PAGE_WIDTH + 34, max(420, min(720, room)))
 
     # ---------------------------------------------------------- 화면 구성
     def _build(self):
@@ -141,6 +163,10 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._tab_hotkeys(), "단축키")
         tabs.addTab(self._tab_etc(), "기타")
         layout.addWidget(tabs)
+        for field in (self.findChildren(QSpinBox)
+                      + self.findChildren(QComboBox)):
+            field.setFocusPolicy(Qt.StrongFocus)
+            field.installEventFilter(self._guard)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel |
@@ -154,98 +180,155 @@ class SettingsDialog(QDialog):
             self._restore_defaults)
         layout.addWidget(buttons)
 
+    # 탭들이 함께 쓰는 틀
+    def _page(self):
+        """(탭에 넣을 위젯, 구역을 쌓을 세로줄)"""
+        area = QScrollArea(self)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page = QWidget(area)
+        page.setFixedWidth(PAGE_WIDTH)
+        column = QVBoxLayout(page)
+        column.setContentsMargins(16, 16, 4, 12)
+        column.setSpacing(0)
+        column.setSizeConstraint(QLayout.SetMinimumSize)
+        area.setWidget(page)
+        area.setWidgetResizable(True)
+        area.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        return area, column
+
+    def _section(self, column, title):
+        """제목과 그 아래 카드. 카드를 돌려준다."""
+        head = QLabel(title, self)
+        head.setObjectName("section")
+        head.setFixedHeight(24)
+        head.setStyleSheet("font-weight: 700;")
+        column.addWidget(head)
+        column.addSpacing(6)
+        card = QFrame(self)
+        card.setObjectName("card")
+        column.addWidget(card)
+        column.addSpacing(18)
+        return card
+
+    def _stack(self, card):
+        """카드 안에 줄을 쌓는 세로줄."""
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(8)
+        return layout
+
+    def _line(self, layout, label, *fields, stretch=None):
+        """[이름] [칸] … 한 줄. stretch 는 남는 너비를 채울 칸."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        name = QLabel(label, self)
+        name.setFixedSize(LABEL_WIDTH, FIELD_HEIGHT)
+        row.addWidget(name)
+        for field in fields:
+            if isinstance(field, QSpinBox):
+                field.setFixedWidth(SPIN_WIDTH)
+            if isinstance(field, (QSpinBox, QComboBox, QLineEdit,
+                                  QPushButton)):
+                field.setFixedHeight(FIELD_HEIGHT)
+            row.addWidget(field, 1 if field is stretch else 0)
+        if stretch is None:
+            row.addStretch(1)
+        layout.addLayout(row)
+        return row
+
+    def _note(self, text, parent, token="sub"):
+        note = QLabel(text, parent)
+        note.setWordWrap(True)
+        note.setStyleSheet(theme.css("color: @%s; font-size: 12px;" % token))
+        return note
+
+    def _indent(self, layout, widget):
+        """칸이 시작하는 자리에 맞춰 넣는다."""
+        row = QHBoxLayout()
+        row.addSpacing(LABEL_WIDTH + 8)
+        row.addWidget(widget, 1)
+        layout.addLayout(row)
+
     def _tab_look(self):
-        page = QWidget(self)
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(12, 18, 12, 12)
-        layout.setSpacing(14)
-        title = QLabel("테마", page)
-        title.setStyleSheet("font-weight: 600;")
-        layout.addWidget(title)
+        page, column = self._page()
+
+        theme_box = self._section(column, "테마")
+        layout = self._stack(theme_box)
         row = QHBoxLayout()
         row.setSpacing(16)
         self.theme_cards = {}
         for name, label in theme.LABELS.items():
-            card = ThemeCard(name, label, page)
+            card = ThemeCard(name, label, theme_box)
             card.clicked.connect(lambda _=False, n=name: self._pick_theme(n))
             row.addWidget(card)
             self.theme_cards[name] = card
         row.addStretch(1)
         layout.addLayout(row)
-        note = QLabel("확인을 누르면 열려 있는 창에도 바로 적용됩니다.", page)
-        note.setStyleSheet(theme.css("color: @hint;"))
-        layout.addWidget(note)
+        layout.addWidget(self._note(
+            "확인을 누르면 열려 있는 창에도 바로 적용됩니다.", theme_box))
 
-        hint_box = QGroupBox("캡처할 때 단축키 안내", page)
-        hint_layout = QFormLayout(hint_box)
+        hint_box = self._section(column, "캡처할 때 단축키 안내")
+        layout = self._stack(hint_box)
         self.hint_combo = QComboBox(hint_box)
         self.hint_combo.addItem("잠시 뒤 흐려지게 (권장)", "fade")
         self.hint_combo.addItem("항상 진하게 표시", "always")
         self.hint_combo.addItem("처음 몇 번만 표시", "count")
         self.hint_combo.addItem("표시하지 않음", "off")
-        hint_layout.addRow("표시 방식", self.hint_combo)
+        self._line(layout, "표시 방식", self.hint_combo,
+                   stretch=self.hint_combo)
         self.hint_count_spin = QSpinBox(hint_box)
         self.hint_count_spin.setRange(1, 200)
         self.hint_count_spin.setSuffix(" 번")
-        hint_layout.addRow("표시 횟수", self.hint_count_spin)
-        hint_note = QLabel("캡처할 때 화면 구석에 단축키 목록을 보여줍니다. "
-                           "캡처 중 F1 을 누르면 켜고 끌 수 있습니다.", hint_box)
-        hint_note.setWordWrap(True)
-        hint_note.setStyleSheet(theme.css("color: @sub;"))
-        hint_layout.addRow("", hint_note)
-        layout.addWidget(hint_box)
-        layout.addStretch(1)
+        self._line(layout, "표시 횟수", self.hint_count_spin)
+        layout.addWidget(self._note(
+            "캡처할 때 화면 구석에 단축키 목록을 보여줍니다. "
+            "캡처 중 F1 을 누르면 켜고 끌 수 있습니다.", hint_box))
+        column.addStretch(1)
         return page
 
     def _pick_theme(self, name):
-        name = name if name in self.theme_cards else theme.DEFAULT
+        name = theme.known(name)
         for key, card in self.theme_cards.items():
             card.setChecked(key == name)
 
     def _tab_general(self):
-        page = QWidget(self)
-        outer = QVBoxLayout(page)
+        page, column = self._page()
 
-        save_box = QGroupBox("저장", page)
-        form = QFormLayout(save_box)
-
-        row = QHBoxLayout()
+        save_box = self._section(column, "저장")
+        layout = self._stack(save_box)
         self.dir_edit = QLineEdit(save_box)
         self.dir_edit.setPlaceholderText(str(default_save_dir()))
         browse = QPushButton("찾아보기", save_box)
         browse.clicked.connect(self._browse_dir)
         open_btn = QPushButton("폴더 열기", save_box)
         open_btn.clicked.connect(lambda: open_folder(CONFIG.save_dir()))
-        row.addWidget(self.dir_edit, 1)
-        row.addWidget(browse)
-        row.addWidget(open_btn)
-        form.addRow("저장 폴더", row)
+        self._line(layout, "저장 폴더", self.dir_edit, browse, open_btn,
+                   stretch=self.dir_edit)
 
         self.pattern_combo = QComboBox(save_box)
         self.pattern_combo.setEditable(True)
         for pattern, _example in NAME_PRESETS:
             self.pattern_combo.addItem(pattern)
         self.pattern_combo.currentTextChanged.connect(self._update_preview)
-        form.addRow("파일 이름", self.pattern_combo)
+        self._line(layout, "파일 이름", self.pattern_combo,
+                   stretch=self.pattern_combo)
 
         self.preview_label = QLabel("", save_box)
         self.preview_label.setStyleSheet(theme.css("color: @sub;"))
-        form.addRow("", self.preview_label)
+        self._indent(layout, self.preview_label)
 
-        pattern_note = QLabel(
+        self._indent(layout, self._note(
             "%Y 년 · %m 월 · %d 일 · %H 시 · %M 분 · %S 초 · "
-            "%W 캡처한 창 이름", save_box)
-        pattern_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
-        pattern_note.setWordWrap(True)
-        form.addRow("", pattern_note)
+            "%W 캡처한 창 이름", save_box, "hint"))
 
         self.split_combo = QComboBox(save_box)
         self.split_combo.addItem("안 함 — 한 폴더에 모두 저장", "")
         self.split_combo.addItem("월별 폴더 (2026-08)", "%Y-%m")
         self.split_combo.addItem("일별 폴더 (2026-08-25)", "%Y-%m-%d")
-        form.addRow("폴더 분류", self.split_combo)
+        self._line(layout, "폴더 분류", self.split_combo,
+                   stretch=self.split_combo)
 
-        fmt_row = QHBoxLayout()
         self.format_combo = QComboBox(save_box)
         self.format_combo.addItem("PNG — 화질 그대로, 글자가 선명함", "png")
         self.format_combo.addItem("JPG — 용량이 작음", "jpg")
@@ -253,81 +336,64 @@ class SettingsDialog(QDialog):
         self.quality_spin = QSpinBox(save_box)
         self.quality_spin.setRange(40, 100)
         self.quality_spin.setSuffix(" 품질")
-        fmt_row.addWidget(self.format_combo, 1)
-        fmt_row.addWidget(self.quality_spin)
-        form.addRow("이미지 형식", fmt_row)
-        outer.addWidget(save_box)
+        self._line(layout, "이미지 형식", self.format_combo,
+                   self.quality_spin, stretch=self.format_combo)
 
-        after_box = QGroupBox("캡처한 뒤 할 일", page)
-        after_layout = QVBoxLayout(after_box)
+        after_box = self._section(column, "캡처한 뒤 할 일")
+        after_layout = self._stack(after_box)
         self.copy_check = QCheckBox("클립보드에 복사", after_box)
         self.save_check = QCheckBox("저장 폴더에 자동 저장", after_box)
         self.edit_check = QCheckBox("편집창 열기", after_box)
         self.bar_check = QCheckBox(
-            "영역을 정하면 [편집·핀·글자추출·QR·복사·저장] 버튼 보여주기 "
-            "(그때그때 골라서 쓰기)", after_box)
+            "영역을 정하면 버튼 막대 보여주기 (편집·핀·글자 추출·저장 …)",
+            after_box)
         for widget in (self.copy_check, self.save_check, self.edit_check,
                        self.bar_check):
             after_layout.addWidget(widget)
-        note = QLabel("※ 위 세 가지는 버튼을 누르지 않고 Enter 로 넘어갔을 때의 "
-                      "기본 동작입니다.", after_box)
-        note.setWordWrap(True)
-        note.setStyleSheet(theme.css("color: @sub;"))
-        after_layout.addWidget(note)
-
-        quick_row = QHBoxLayout()
+        after_layout.addWidget(self._note(
+            "버튼 막대에서 고르지 않고 Enter 를 누르면 위에서 켠 것만 합니다.",
+            after_box))
         self.quick_check = QCheckBox(
-            "편집창을 열지 않을 때 구석에 작은 미리보기 띄우기 "
-            "(끌어서 카톡·메일에 놓기)", after_box)
+            "편집창을 열지 않을 때 구석에 작은 미리보기 띄우기", after_box)
+        self.quick_check.setToolTip("끌어서 카톡·메일에 바로 놓을 수 있습니다")
         self.quick_spin = QSpinBox(after_box)
         self.quick_spin.setRange(2, 60)
         self.quick_spin.setSuffix(" 초")
         self.quick_check.toggled.connect(self.quick_spin.setEnabled)
-        quick_row.addWidget(self.quick_check)
-        quick_row.addWidget(self.quick_spin)
-        quick_row.addStretch(1)
-        after_layout.addLayout(quick_row)
+        after_layout.addWidget(self.quick_check)
+        self._line(after_layout, "미리보기 시간", self.quick_spin)
 
-        delay_row = QHBoxLayout()
         self.delay_spin = QSpinBox(after_box)
         self.delay_spin.setRange(1, 60)
         self.delay_spin.setSuffix(" 초")
-        delay_row.addWidget(QLabel("지연 캡처 대기 시간"))
-        delay_row.addWidget(self.delay_spin)
-        delay_row.addStretch(1)
-        after_layout.addLayout(delay_row)
-        outer.addWidget(after_box)
-
-        outer.addStretch(1)
+        self._line(after_layout, "지연 캡처 대기", self.delay_spin)
+        column.addStretch(1)
         return page
 
     def _tab_recent(self):
-        page = QWidget(self)
-        outer = QVBoxLayout(page)
+        page, column = self._page()
 
-        list_box = QGroupBox("최근 캡처 목록", page)
-        form = QFormLayout(list_box)
+        list_box = self._section(column, "최근 캡처 목록")
+        layout = self._stack(list_box)
         self.recent_spin = QSpinBox(list_box)
         self.recent_spin.setRange(20, 1000)
         self.recent_spin.setSuffix(" 개")
-        form.addRow("목록에 남길 개수", self.recent_spin)
+        self._line(layout, "목록에 남길 개수", self.recent_spin)
         self.keep_unsaved_check = QCheckBox(
             "저장하지 않고 복사만 한 캡처도 목록에 남기기", list_box)
         self.keep_unsaved_check.setToolTip(
             "다른 것을 복사해서 클립보드가 덮여도 되찾을 수 있습니다")
-        form.addRow("", self.keep_unsaved_check)
+        layout.addWidget(self.keep_unsaved_check)
         self.unsaved_spin = QSpinBox(list_box)
         self.unsaved_spin.setRange(5, 100)
         self.unsaved_spin.setSuffix(" 장")
-        form.addRow("임시 보관 개수", self.unsaved_spin)
-        outer.addWidget(list_box)
+        self._line(layout, "임시 보관 개수", self.unsaved_spin)
 
-        clean_box = QGroupBox("오래된 캡처 자동 정리", page)
-        clean_layout = QVBoxLayout(clean_box)
+        clean_box = self._section(column, "오래된 캡처 자동 정리")
+        clean_layout = self._stack(clean_box)
         self.cleanup_check = QCheckBox("자동 정리 사용", clean_box)
         clean_layout.addWidget(self.cleanup_check)
 
-        mode_row = QHBoxLayout()
         self.cleanup_mode = QComboBox(clean_box)
         self.cleanup_mode.addItem("일정 기간이 지나면", "days")
         self.cleanup_mode.addItem("폴더 용량이 넘으면", "size")
@@ -337,30 +403,24 @@ class SettingsDialog(QDialog):
         self.cleanup_size = QSpinBox(clean_box)
         self.cleanup_size.setRange(1, 500)
         self.cleanup_size.setSuffix(" GB")
-        mode_row.addWidget(self.cleanup_mode)
-        mode_row.addWidget(self.cleanup_days)
-        mode_row.addWidget(self.cleanup_size)
-        mode_row.addStretch(1)
-        clean_layout.addLayout(mode_row)
+        self._line(clean_layout, "정리 기준", self.cleanup_mode,
+                   self.cleanup_days, self.cleanup_size,
+                   stretch=self.cleanup_mode)
 
-        warn = QLabel(
+        clean_layout.addWidget(self._note(
             "· 파일을 지우지 않고 <b>휴지통으로</b> 보냅니다. 되살릴 수 있습니다.<br>"
             "· 캡처도구가 만든 날짜 폴더와 목록에 있는 파일만 건드립니다. "
             "저장 폴더에 직접 넣어 두신 자료는 손대지 않습니다.<br>"
-            "· 처음 한 번은 몇 개가 대상인지 알려 드리고 확인을 받습니다.", clean_box)
-        warn.setWordWrap(True)
-        warn.setStyleSheet(theme.css("color: @sub;"))
-        clean_layout.addWidget(warn)
+            "· 처음 한 번은 몇 개가 대상인지 알려 드리고 확인을 받습니다.", clean_box))
         self.cleanup_preview = QPushButton("지금 대상 확인해 보기", clean_box)
         self.cleanup_preview.clicked.connect(self._preview_cleanup)
         clean_layout.addWidget(self.cleanup_preview, 0, Qt.AlignLeft)
-        outer.addWidget(clean_box)
 
         self.cleanup_mode.currentIndexChanged.connect(self._sync_cleanup)
         self.cleanup_check.toggled.connect(self._sync_cleanup)
         self.keep_unsaved_check.toggled.connect(
             lambda on: self.unsaved_spin.setEnabled(on))
-        outer.addStretch(1)
+        column.addStretch(1)
         return page
 
     def _sync_cleanup(self):
@@ -397,57 +457,48 @@ class SettingsDialog(QDialog):
             % (len(targets), sample, more))
 
     def _tab_hotkeys(self):
-        page = QWidget(self)
-        layout = QVBoxLayout(page)
-        info = QLabel("칸을 클릭한 뒤 원하는 키 조합을 누르세요. "
-                      "Delete 키를 누르면 해제됩니다.", page)
-        info.setWordWrap(True)
-        layout.addWidget(info)
-
-        grid = QGridLayout()
+        page, column = self._page()
+        card = self._section(column, "전역 단축키")
+        layout = self._stack(card)
+        layout.addWidget(self._note(
+            "칸을 클릭한 뒤 원하는 키 조합을 누르세요. "
+            "Delete 키를 누르면 해제됩니다.", card))
         self.hotkey_edits = {}
-        for row, (action, label) in enumerate(HOTKEY_LABELS.items()):
-            grid.addWidget(QLabel(label, page), row, 0)
-            edit = HotkeyEdit("", page)
+        for action, label in HOTKEY_LABELS.items():
+            edit = HotkeyEdit("", card)
+            edit.setFixedWidth(230)
             self.hotkey_edits[action] = edit
-            grid.addWidget(edit, row, 1)
-        layout.addLayout(grid)
-
-        self.hotkey_warning = QLabel("", page)
+            row = self._line(layout, label, edit)
+            row.itemAt(0).widget().setFixedWidth(300)
+        self.hotkey_warning = QLabel("", card)
         self.hotkey_warning.setWordWrap(True)
         self.hotkey_warning.setStyleSheet(theme.css("color: @warn;"))
         layout.addWidget(self.hotkey_warning)
-        layout.addStretch(1)
+        column.addStretch(1)
         return page
 
     def _tab_etc(self):
-        page = QWidget(self)
-        layout = QVBoxLayout(page)
+        page, column = self._page()
 
-        helper_box = QGroupBox("영역 잡기 도우미", page)
-        helper_layout = QVBoxLayout(helper_box)
+        helper_box = self._section(column, "영역 잡기 도우미")
+        helper_layout = self._stack(helper_box)
         self.snap_check = QCheckBox(
-            "드래그할 때 화면의 경계선에 착 붙기 (Alt 를 누르면 잠깐 해제)",
+            "드래그할 때 화면의 경계선에 붙기 (Alt 를 누르면 잠깐 해제)",
             helper_box)
         self.auto_region_check = QCheckBox(
-            "마우스를 올린 자리의 칸을 자동으로 잡아 주기 "
-            "(Ctrl 로 칸 → 창 → 모니터)", helper_box)
+            "마우스를 올린 칸을 자동으로 잡아 주기 (Ctrl 로 칸 → 창 → 모니터)",
+            helper_box)
         helper_layout.addWidget(self.snap_check)
         helper_layout.addWidget(self.auto_region_check)
-        helper_note = QLabel(
+        helper_layout.addWidget(self._note(
             "표나 서류처럼 테두리가 뚜렷한 화면에서 잘 동작합니다. "
-            "사진처럼 경계가 흐릿하면 아무 일도 일어나지 않습니다.", helper_box)
-        helper_note.setWordWrap(True)
-        helper_note.setStyleSheet(theme.css("color: @sub;"))
-        helper_layout.addWidget(helper_note)
-        layout.addWidget(helper_box)
+            "사진처럼 경계가 흐릿하면 아무 일도 일어나지 않습니다.", helper_box))
 
-        preset_box = QGroupBox("크기지정 캡처에 쓸 크기", page)
-        preset_layout = QVBoxLayout(preset_box)
+        preset_box = self._section(column, "크기지정 캡처에 쓸 크기")
+        preset_layout = self._stack(preset_box)
         self.preset_list = QListWidget(preset_box)
         self.preset_list.setMaximumHeight(120)
         preset_layout.addWidget(self.preset_list)
-        row = QHBoxLayout()
         self.preset_w = QSpinBox(preset_box)
         self.preset_w.setRange(10, 40000)
         self.preset_w.setValue(1280)
@@ -458,37 +509,25 @@ class SettingsDialog(QDialog):
         add_btn.clicked.connect(self._add_preset)
         del_btn = QPushButton("선택 삭제", preset_box)
         del_btn.clicked.connect(self._remove_preset)
-        row.addWidget(self.preset_w)
-        row.addWidget(QLabel("×", preset_box))
-        row.addWidget(self.preset_h)
-        row.addWidget(add_btn)
-        row.addWidget(del_btn)
-        row.addStretch(1)
-        preset_layout.addLayout(row)
-        layout.addWidget(preset_box)
+        self._line(preset_layout, "가로 × 세로", self.preset_w, self.preset_h,
+                   add_btn, del_btn)
 
-        update_box = QGroupBox("업데이트", page)
-        update_layout = QVBoxLayout(update_box)
+        update_box = self._section(column, "업데이트")
+        update_layout = self._stack(update_box)
         self.update_check = QCheckBox(
             "새 버전이 나왔는지 자동으로 확인하기", update_box)
         update_layout.addWidget(self.update_check)
         self.update_auto = QCheckBox(
             "새 버전을 미리 내려받아 두기 (누르면 바로 적용됩니다)", update_box)
-        self.update_auto.setStyleSheet("margin-left: 18px;")
         update_layout.addWidget(self.update_auto)
 
-        every_row = QHBoxLayout()
-        every_row.setContentsMargins(18, 0, 0, 0)
-        every_row.addWidget(QLabel("확인 주기", update_box))
         self.update_hours = QSpinBox(update_box)
         self.update_hours.setRange(1, 24 * 14)
         self.update_hours.setSuffix(" 시간마다")
-        every_row.addWidget(self.update_hours)
-        every_row.addStretch(1)
         self.update_now_btn = QPushButton("지금 확인", update_box)
         self.update_now_btn.clicked.connect(self._check_update_now)
-        every_row.addWidget(self.update_now_btn)
-        update_layout.addLayout(every_row)
+        self._line(update_layout, "확인 주기", self.update_hours,
+                   self.update_now_btn)
 
         self.update_check.toggled.connect(self.update_auto.setEnabled)
         self.update_check.toggled.connect(self.update_hours.setEnabled)
@@ -497,37 +536,36 @@ class SettingsDialog(QDialog):
         self.update_note.setWordWrap(True)
         self.update_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
         update_layout.addWidget(self.update_note)
-        layout.addWidget(update_box)
 
-        self.autostart_check = QCheckBox("Windows 시작할 때 자동 실행", page)
+        start_box = self._section(column, "실행과 알림")
+        layout = self._stack(start_box)
+        self.autostart_check = QCheckBox("Windows 시작할 때 자동 실행",
+                                         start_box)
         layout.addWidget(self.autostart_check)
-        self.autostart_note = QLabel("", page)
+        self.autostart_note = QLabel("", start_box)
         self.autostart_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
         self.autostart_note.setWordWrap(True)
-        self.autostart_note.setIndent(22)
         layout.addWidget(self.autostart_note)
         self.autostart_check.toggled.connect(
             lambda _=False: self._show_autostart_note())
-        self.tray_msg_check = QCheckBox("저장·복사했을 때 알림 보여주기", page)
+        self.tray_msg_check = QCheckBox("저장·복사했을 때 알림 보여주기",
+                                        start_box)
         layout.addWidget(self.tray_msg_check)
 
-        ocr_row = QHBoxLayout()
-        ocr_row.addWidget(QLabel("글자 추출 언어"))
-        self.ocr_combo = QComboBox(page)
+        ocr_box = self._section(column, "글자 추출")
+        layout = self._stack(ocr_box)
+        self.ocr_combo = QComboBox(ocr_box)
         self.ocr_combo.addItem("시스템 기본", "")
-        ocr_row.addWidget(self.ocr_combo, 1)
-        layout.addLayout(ocr_row)
+        self._line(layout, "읽을 언어", self.ocr_combo, stretch=self.ocr_combo)
 
-        self.ocr_note = QLabel("", page)
+        self.ocr_note = QLabel("", ocr_box)
         self.ocr_note.setWordWrap(True)
         self.ocr_note.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(self.ocr_note)
 
-        path_note = QLabel("설정 파일 위치: %s" % CONFIG.path, page)
-        path_note.setWordWrap(True)
-        path_note.setStyleSheet(theme.css("color: @hint; font-size: 11px;"))
-        layout.addStretch(1)
-        layout.addWidget(path_note)
+        column.addWidget(self._note("설정 파일 위치: %s" % CONFIG.path, page,
+                                    "hint"))
+        column.addStretch(1)
         return page
 
     def _add_preset(self):

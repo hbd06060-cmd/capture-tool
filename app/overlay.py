@@ -753,7 +753,7 @@ class SelectionOverlay(QWidget):
             painter.setFont(desc_font)
             painter.setPen(theme.color("dock_sub"))
             painter.drawText(QRect(box.left() + pad + keys_w + 14, y,
-                                   box.width(), row_h),
+                                   box.width(), row_h - 9),
                              Qt.AlignLeft | Qt.AlignVCenter, text)
             y += row_h
         painter.restore()
