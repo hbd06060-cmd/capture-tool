@@ -11,18 +11,20 @@ from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor,
                            QPen, qGray)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QDialog,
                                QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea,
-                               QSlider, QSpinBox, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QMainWindow,
+                               QMenu, QPlainTextEdit, QPushButton,
+                               QScrollArea, QSlider, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 import imageops
 import saver
 import sharp
+import sheet
 import theme
 import ui
 from config import CONFIG
 from shapes import Shape
+from sheet import MessageBox
 
 TOOLS = [
     ("select", "선택", "V", "도형을 클릭해 옮기거나 Delete로 지웁니다"),
@@ -1771,9 +1773,9 @@ class EditorWindow(QMainWindow):
         text = stamp.today_text()
         if not date_only:
             current = CONFIG.get("watermark_text", "") or ""
-            typed, ok = QInputDialog.getText(
-                self, "워터마크", "이미지 오른쪽 아래에 넣을 글자:",
-                QLineEdit.Normal, current or "유디센터")
+            typed, ok = sheet.ask_text(
+                self, "워터마크", "이미지 오른쪽 아래에 넣을 글자",
+                current or "유디센터")
             if not ok:
                 return
             typed = typed.strip()
@@ -1794,7 +1796,7 @@ class EditorWindow(QMainWindow):
             import ocr
             task = ocr.WordsTask(self.canvas.base, CONFIG["ocr_language"] or "")
         except Exception as exc:
-            QMessageBox.information(self, "개인정보 자동 가리기",
+            MessageBox.information(self, "개인정보 자동 가리기",
                                     "글자 인식을 시작하지 못했습니다.\n%s" % exc)
             return
         self.say("개인정보를 찾는 중입니다…", ms=0)
@@ -1809,7 +1811,7 @@ class EditorWindow(QMainWindow):
             self._redact_task = None
             QApplication.restoreOverrideCursor()
             self.notice.hide()
-            QMessageBox.information(self, "개인정보 자동 가리기", message)
+            MessageBox.information(self, "개인정보 자동 가리기", message)
 
         task.finished.connect(done)
         task.failed.connect(failed)
@@ -1941,7 +1943,7 @@ class EditorWindow(QMainWindow):
             self._saved_clean = True
             self._said_saved(path)
         else:
-            QMessageBox.warning(self, "저장 실패",
+            MessageBox.warning(self, "저장 실패",
                                 "파일을 저장하지 못했습니다.\n"
                                 "설정에서 저장 폴더를 확인해 주세요.")
         return path
@@ -1959,7 +1961,7 @@ class EditorWindow(QMainWindow):
             self._saved_clean = True
             self._said_saved(path)
             return path
-        QMessageBox.warning(self, "저장 실패", "파일을 저장하지 못했습니다.")
+        MessageBox.warning(self, "저장 실패", "파일을 저장하지 못했습니다.")
         return None
 
     def copy_to_clipboard(self):
@@ -1978,7 +1980,7 @@ class EditorWindow(QMainWindow):
             from PySide6.QtGui import QPageLayout
             from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
         except Exception:
-            QMessageBox.information(self, "인쇄", "이 환경에서는 인쇄를 지원하지 않습니다.")
+            MessageBox.information(self, "인쇄", "이 환경에서는 인쇄를 지원하지 않습니다.")
             return
         image = self.image()
         if image.isNull():
@@ -2004,7 +2006,7 @@ class EditorWindow(QMainWindow):
         """이미지를 화면에서 보던 크기로, 용지보다 크면 줄여서 가운데에 그린다."""
         painter = QPainter()
         if not painter.begin(printer):
-            QMessageBox.warning(self, "인쇄 실패", "프린터를 시작하지 못했습니다.")
+            MessageBox.warning(self, "인쇄 실패", "프린터를 시작하지 못했습니다.")
             return
         page_w, page_h = printer.width(), printer.height()
         ratio = printer.resolution() / screen_dpi
@@ -2036,15 +2038,15 @@ class EditorWindow(QMainWindow):
     def closeEvent(self, event):
         self.canvas._commit_text_box()
         if self.canvas.is_modified() and not self._saved_clean:
-            answer = QMessageBox.question(
+            answer = MessageBox.question(
                 self, "편집 내용",
                 "편집한 내용을 저장하지 않고 닫을까요?",
-                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
-                QMessageBox.Save)
-            if answer == QMessageBox.Cancel:
+                MessageBox.Save | MessageBox.Discard | MessageBox.Cancel,
+                MessageBox.Save)
+            if answer == MessageBox.Cancel:
                 event.ignore()
                 return
-            if answer == QMessageBox.Save:
+            if answer == MessageBox.Save:
                 if not self.save():
                     event.ignore()
                     return

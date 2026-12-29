@@ -9,14 +9,15 @@ from PySide6.QtCore import (QAbstractNativeEventFilter, QObject, QSize, QTimer,
                             Qt)
 from PySide6.QtGui import QAction, QGuiApplication, QImage, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
-                               QHBoxLayout, QLabel, QMenu, QMessageBox,
-                               QPlainTextEdit, QProgressDialog, QPushButton,
+                               QHBoxLayout, QLabel, QMenu, QPlainTextEdit,
+                               QPushButton,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import appicon
 import cleanup
 import recent
 import saver
+import sheet
 import theme
 import winutil
 from capture import ScreenShot
@@ -26,6 +27,7 @@ from gallery import RecentGallery
 from overlay import OverlayGroup
 from pinwin import PinWindow
 from settingsdlg import SettingsDialog, open_folder
+from sheet import MessageBox
 
 HOTKEY_IDS = {"region": 1, "fullscreen": 2, "window": 3, "delay": 4,
               "pin_clipboard": 5, "open_folder": 6, "scroll": 7, "recent": 8,
@@ -79,7 +81,7 @@ class OcrResultDialog(QDialog):
                 handle.write(self.text_edit.toPlainText())
             self.status.setText("저장했습니다 → %s" % target)
         except Exception as exc:
-            QMessageBox.warning(self, "저장 실패", str(exc))
+            MessageBox.warning(self, "저장 실패", str(exc))
 
 
 # ------------------------------------------------------------- 단축키 수신창
@@ -326,11 +328,11 @@ class CaptureApp(QObject):
             image, how = windowcap.capture_window(entry["hwnd"])
         except Exception as exc:
             QApplication.restoreOverrideCursor()
-            QMessageBox.warning(None, "창 캡처", "캡처하지 못했습니다.\n%s" % exc)
+            MessageBox.warning(None, "창 캡처", "캡처하지 못했습니다.\n%s" % exc)
             return
         QApplication.restoreOverrideCursor()
         if image.isNull():
-            QMessageBox.information(
+            MessageBox.information(
                 None, "창 캡처",
                 "이 창은 캡처하지 못했습니다.\n"
                 "창을 화면에 띄운 뒤 [활성 창 캡처]를 써 보세요.")
@@ -347,16 +349,15 @@ class CaptureApp(QObject):
             import diagnostics
             path = diagnostics.save(self.qt_app)
         except Exception as exc:
-            QMessageBox.warning(None, "진단 정보", "저장하지 못했습니다.\n%s" % exc)
+            MessageBox.warning(None, "진단 정보", "저장하지 못했습니다.\n%s" % exc)
             return
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
+        box = MessageBox()
         box.setWindowTitle("진단 정보 저장")
         box.setText("진단 정보를 저장했습니다.")
         box.setInformativeText("이 파일을 보내주시면 문제 원인을 찾는 데 "
                                "도움이 됩니다.\n\n%s" % path)
-        open_btn = box.addButton("폴더 열기", QMessageBox.AcceptRole)
-        box.addButton("닫기", QMessageBox.RejectRole)
+        open_btn = box.addButton("폴더 열기", MessageBox.AcceptRole)
+        box.addButton("닫기", MessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is open_btn:
             import os
@@ -419,7 +420,7 @@ class CaptureApp(QObject):
     def open_path(self, path):
         image = QImage(str(path))
         if image.isNull():
-            QMessageBox.information(None, "최근 캡처",
+            MessageBox.information(None, "최근 캡처",
                                     "파일을 열 수 없습니다.\n%s" % path)
             recent.forget(path)
             return
@@ -475,7 +476,7 @@ class CaptureApp(QObject):
         try:
             return self._update_manager()
         except Exception as exc:
-            QMessageBox.warning(
+            MessageBox.warning(
                 None, "업데이트",
                 "업데이트 기능을 준비하지 못했습니다.\n"
                 "캡처는 평소처럼 쓰실 수 있습니다.\n\n(%s)" % exc)
@@ -528,13 +529,13 @@ class CaptureApp(QObject):
                 targets, _ = cleanup.find_targets()
                 if not targets:
                     return
-                answer = QMessageBox.question(
+                answer = MessageBox.question(
                     None, "오래된 캡처 정리",
                     "%s\n\n지금 %d개가 대상입니다.\n"
                     "지우지 않고 휴지통으로 보내며, 언제든 되살릴 수 있습니다.\n\n"
                     "정리를 시작할까요?" % (cleanup.describe(), len(targets)),
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-                if answer != QMessageBox.Yes:
+                    MessageBox.Yes | MessageBox.No, MessageBox.Yes)
+                if answer != MessageBox.Yes:
                     CONFIG["cleanup_enabled"] = False
                     CONFIG.save()
                     return
@@ -548,7 +549,7 @@ class CaptureApp(QObject):
                 # 휴지통 이동이 막힌 환경 — 임의로 지우지 않고 기능을 끈다
                 CONFIG["cleanup_enabled"] = False
                 CONFIG.save()
-                QMessageBox.information(
+                MessageBox.information(
                     None, "자동 정리",
                     "파일을 휴지통으로 보내지 못했습니다.\n"
                     "안전을 위해 아무 파일도 지우지 않고 자동 정리를 껐습니다.\n\n"
@@ -733,7 +734,7 @@ class CaptureApp(QObject):
                 raise RuntimeError("예전 영역이 지금 화면 밖에 있습니다.")
             self._finish(shot.image_for(rect), "default")
         except Exception as exc:
-            QMessageBox.warning(None, "캡처 실패", str(exc))
+            MessageBox.warning(None, "캡처 실패", str(exc))
         finally:
             self._busy = False
 
@@ -765,7 +766,7 @@ class CaptureApp(QObject):
         except Exception as exc:
             self._busy = False
             self.overlay = None
-            QMessageBox.warning(None, "캡처 실패", str(exc))
+            MessageBox.warning(None, "캡처 실패", str(exc))
 
     def capture_fullscreen(self):
         if self._busy:
@@ -788,7 +789,7 @@ class CaptureApp(QObject):
                 image = shot.full_image()
             self._finish(image, "default")
         except Exception as exc:
-            QMessageBox.warning(None, "캡처 실패", str(exc))
+            MessageBox.warning(None, "캡처 실패", str(exc))
         finally:
             self._busy = False
 
@@ -811,7 +812,7 @@ class CaptureApp(QObject):
                 image = shot.image_for(rect)
             self._finish(image, "default")
         except Exception as exc:
-            QMessageBox.warning(None, "캡처 실패", str(exc))
+            MessageBox.warning(None, "캡처 실패", str(exc))
         finally:
             self._busy = False
 
@@ -851,8 +852,7 @@ class CaptureApp(QObject):
 
     def _scroll_stitch_failed(self, captured):
         """여러 장 찍었지만 이어붙이지 못했을 때."""
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
+        box = MessageBox()
         box.setWindowTitle("스크롤 캡처")
         box.setText("%d장을 찍었지만 서로 이어붙이지 못했습니다." % captured)
         box.setInformativeText(
@@ -860,9 +860,9 @@ class CaptureApp(QObject):
             "경우에 이럴 수 있습니다.\n\n"
             "본문 영역만 다시 잡아 보시거나, 직접 스크롤하며 찍기를 "
             "사용해 보세요.")
-        manual = box.addButton("직접 스크롤하며 찍기", QMessageBox.AcceptRole)
-        save = box.addButton("찍은 화면 저장", QMessageBox.ActionRole)
-        box.addButton("닫기", QMessageBox.RejectRole)
+        manual = box.addButton("직접 스크롤하며 찍기", MessageBox.AcceptRole)
+        save = box.addButton("찍은 화면 저장", MessageBox.ActionRole)
+        box.addButton("닫기", MessageBox.RejectRole)
         box.exec()
         clicked = box.clickedButton()
         if clicked is manual and self._last_scroll_target:
@@ -885,7 +885,7 @@ class CaptureApp(QObject):
             for index, frame in enumerate(frames, 1):
                 frame.save(str(folder / ("%02d.png" % index)), "PNG")
         except Exception as exc:
-            QMessageBox.warning(None, "저장 실패", str(exc))
+            MessageBox.warning(None, "저장 실패", str(exc))
             return
         open_folder(folder)
 
@@ -893,13 +893,12 @@ class CaptureApp(QObject):
         self.scroller = None
         if not message:
             return
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
+        box = MessageBox()
         box.setWindowTitle("스크롤 캡처")
         box.setText(message)
         manual = box.addButton("직접 스크롤하며 찍기",
-                               QMessageBox.AcceptRole)
-        box.addButton("닫기", QMessageBox.RejectRole)
+                               MessageBox.AcceptRole)
+        box.addButton("닫기", MessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is manual and self._last_scroll_target:
             rect, shot = self._last_scroll_target
@@ -978,7 +977,7 @@ class CaptureApp(QObject):
                 if not self._show_quick(image, path, "저장함"):
                     self._notify_saved(path)
             else:
-                QMessageBox.warning(None, "저장 실패",
+                MessageBox.warning(None, "저장 실패",
                                     "파일을 저장하지 못했습니다.\n"
                                     "설정에서 저장 폴더를 확인해 주세요.")
             return
@@ -1231,7 +1230,7 @@ class CaptureApp(QObject):
                 json.dumps(entries, ensure_ascii=False, indent=1),
                 encoding="utf-8")
         except Exception as exc:
-            QMessageBox.warning(None, "핀 배치 저장", "저장하지 못했습니다.\n%s" % exc)
+            MessageBox.warning(None, "핀 배치 저장", "저장하지 못했습니다.\n%s" % exc)
             return
         self._toast("핀 %d개의 배치를 저장했습니다" % len(entries))
 
@@ -1267,11 +1266,11 @@ class CaptureApp(QObject):
         except Exception as exc:
             text = None
             QApplication.restoreOverrideCursor()
-            QMessageBox.warning(None, "QR 코드 읽기", "읽지 못했습니다.\n%s" % exc)
+            MessageBox.warning(None, "QR 코드 읽기", "읽지 못했습니다.\n%s" % exc)
             return
         QApplication.restoreOverrideCursor()
         if not text:
-            QMessageBox.information(
+            MessageBox.information(
                 None, "QR 코드 읽기",
                 "QR 코드를 찾지 못했습니다.\n\n"
                 "QR 코드 전체(네 모서리의 흰 여백까지)가 들어오게 "
@@ -1281,17 +1280,16 @@ class CaptureApp(QObject):
 
     def _show_qr_result(self, text):
         QGuiApplication.clipboard().setText(text)
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
+        box = MessageBox()
         box.setWindowTitle("QR 코드 읽기")
         box.setText("QR 코드 내용을 클립보드에 복사했습니다.")
         box.setInformativeText(text if len(text) <= 600 else text[:600] + " …")
         box.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lowered = text.strip().lower()
         is_link = lowered.startswith(("http://", "https://", "www."))
-        open_button = box.addButton("링크 열기", QMessageBox.AcceptRole) \
+        open_button = box.addButton("링크 열기", MessageBox.AcceptRole) \
             if is_link else None
-        box.addButton("닫기", QMessageBox.RejectRole)
+        box.addButton("닫기", MessageBox.RejectRole)
         box.exec()
         if open_button is not None and box.clickedButton() is open_button:
             from PySide6.QtCore import QUrl
@@ -1313,32 +1311,26 @@ class CaptureApp(QObject):
         try:
             import ocr as ocr_module
         except Exception as exc:
-            QMessageBox.warning(None, "글자 추출",
+            MessageBox.warning(None, "글자 추출",
                                 "모듈을 불러오지 못했습니다.\n%s" % exc)
             return
         try:
             task = ocr_module.OcrTask(image, CONFIG["ocr_language"] or "")
         except ocr_module.OcrError as exc:
-            QMessageBox.information(None, "글자 추출", str(exc))
+            MessageBox.information(None, "글자 추출", str(exc))
             return
         except Exception as exc:
-            QMessageBox.warning(None, "글자 추출", "실패했습니다.\n%s" % exc)
+            MessageBox.warning(None, "글자 추출", "실패했습니다.\n%s" % exc)
             return
 
-        progress = QProgressDialog("글자를 읽는 중입니다…", "취소", 0, 0)
-        progress.setWindowTitle("글자 추출")
-        progress.setWindowIcon(self.icon)
-        progress.setWindowModality(Qt.NonModal)
-        progress.setMinimumDuration(200)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
+        progress = sheet.Progress("글자 추출", "글자를 읽는 중입니다…",
+                                  cancel=True)
 
         state = {"done": False}
 
         def close_progress():
             state["done"] = True
-            progress.reset()
-            progress.close()
+            progress.finish()
 
         def on_finished(text):
             if state["done"]:
@@ -1359,14 +1351,14 @@ class CaptureApp(QObject):
             if state["done"]:
                 return
             close_progress()
-            QMessageBox.information(None, "글자 추출", message)
+            MessageBox.information(None, "글자 추출", message)
 
         task.finished.connect(on_finished)
         task.failed.connect(on_failed)
         progress.canceled.connect(lambda: (task.cancel(), close_progress()))
         self._ocr_task = task            # 끝날 때까지 살려 둔다
         task.start()
-        progress.show()
+        progress.start()
 
     # --------------------------------------------------- 단축키 진단
     def check_hotkeys(self):
@@ -1403,42 +1395,32 @@ class CaptureApp(QObject):
         try:
             import ocr as ocr_module
         except Exception as exc:
-            QMessageBox.warning(None, "글자 추출 진단",
+            MessageBox.warning(None, "글자 추출 진단",
                                 "확인하지 못했습니다.\n%s" % exc)
             return
 
-        progress = QProgressDialog("확인하는 중입니다…", None, 0, 0)
-        progress.setWindowTitle("글자 추출 진단")
-        progress.setWindowIcon(self.icon)
-        progress.setWindowModality(Qt.NonModal)
-        progress.setMinimumDuration(150)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
+        progress = sheet.Progress("글자 추출 진단", "확인하는 중입니다…")
 
         task = ocr_module.CheckTask()
 
         def done(report):
-            progress.reset()
-            progress.close()
+            progress.finish()
             self._show_ocr_report(report, ocr_module.INSTALL_COMMAND)
 
         task.finished.connect(done)
         self._ocr_check = task           # 끝날 때까지 살려 둔다
         task.start()
-        progress.show()
+        progress.start()
 
     def _show_ocr_report(self, report, install_command):
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
+        box = MessageBox()
         box.setWindowTitle("글자 추출 진단")
-        box.setIcon(QMessageBox.Information if report.get("ok")
-                    else QMessageBox.Warning)
         box.setText(report.get("summary", ""))
         box.setInformativeText(report.get("detail", ""))
-        box.addButton(QMessageBox.Ok)
+        box.addButton("닫기", MessageBox.RejectRole)
         if not report.get("korean"):
             copy_button = box.addButton("설치 명령 복사",
-                                        QMessageBox.ActionRole)
+                                        MessageBox.ActionRole)
         else:
             copy_button = None
         box.exec()
@@ -1449,7 +1431,7 @@ class CaptureApp(QObject):
 
     def _show_ocr_result(self, text):
         if not text.strip():
-            QMessageBox.information(None, "글자 추출",
+            MessageBox.information(None, "글자 추출",
                                     "글자를 찾지 못했습니다.\n"
                                     "글자가 작으면 더 크게 캡처해 보세요.")
             return
@@ -1557,14 +1539,8 @@ class CaptureApp(QObject):
                CONFIG.hotkey("pin_restore") or "(없음)",
                int(CONFIG["pin_restore_limit"] or 10),
                CONFIG.hotkey("pins_passthrough") or "(없음)"))
-        box = QMessageBox()
-        box.setWindowIcon(self.icon)
-        box.setWindowTitle("캡처도구 도움말")
-        box.setText("캡처도구 v%s — 단축키와 사용법" % VERSION)
-        box.setDetailedText(text)
-        box.setInformativeText(
-            "자세한 목록은 아래 '자세히 보기'를 눌러 확인하세요.")
-        box.exec()
+        sheet.reference(None, "단축키와 사용법", text,
+                        "캡처도구 v%s" % VERSION)
 
     # ------------------------------------------------------------- 종료
     def quit(self):

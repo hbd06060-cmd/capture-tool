@@ -4,13 +4,15 @@
 무거운 일(인터넷 연결, 파일 내려받기)은 모두 별도 스레드에서 한다.
 확인하는 동안에도 캡처는 평소처럼 쓸 수 있어야 하기 때문이다.
 """
-from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMessageBox,
-                               QProgressBar, QPushButton, QVBoxLayout)
+import html
 
-import theme
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
+
+import sheet
+import toast
 import updater
 from config import CONFIG, VERSION
+from sheet import MessageBox
 
 
 # ------------------------------------------------------- 뒤에서 도는 일꾼
@@ -48,70 +50,50 @@ class DownloadWorker(QThread):
 
 
 # ------------------------------------------------------------- 안내 창
-class UpdateDialog(QDialog):
+_leaving = []         # 창을 닫은 뒤에도 끝날 때까지 살려 둘 일꾼
+
+
+class UpdateDialog(sheet.Sheet):
     """새 버전 안내 창. 받아 둔 게 있으면 바로 '지금 적용'으로 시작한다."""
 
     def __init__(self, result, ready_folder=None, parent=None):
-        super().__init__(parent)
+        super().__init__("새 버전 v%s 가 나왔습니다" % result.version, parent)
         self.result = result
         self.folder = ready_folder        # 이미 받아 둔 폴더 (없으면 None)
         self.worker = None
         self.installed = False
+        self.restart = False
+        self._installing = False
 
-        self.setWindowTitle("캡처도구 업데이트")
-        self.setMinimumWidth(460)
-        layout = QVBoxLayout(self)
-
-        head = QLabel("새 버전 v%s 가 나왔습니다." % result.version, self)
-        head.setStyleSheet("font-size: 15px; font-weight: bold;")
-        layout.addWidget(head)
-
-        sub = QLabel("지금 쓰시는 버전은 v%s 입니다." % VERSION, self)
-        sub.setStyleSheet(theme.css("color: @sub;"))
-        layout.addWidget(sub)
-
+        self.words("지금 쓰시는 버전은 v%s 입니다." % VERSION, "dock_sub")
+        self.body.addSpacing(8)
         if result.title():
-            title = QLabel(result.title(), self)
-            title.setWordWrap(True)
-            title.setStyleSheet("margin-top: 8px; font-weight: bold;")
-            layout.addWidget(title)
+            title = self.words("", "on_dock")
+            title.say("<b>%s</b>" % html.escape(result.title()), rich=True)
+        for note in result.notes():
+            self.words("· " + note, "on_dock")
+        self.body.addSpacing(8)
+        self.status = self.words("", "dock_sub")
+        self.bar = sheet.Bar(self)
+        keep = self.bar.sizePolicy()      # 막대가 나타나도 단추가 안 밀리게
+        keep.setRetainSizeWhenHidden(True)
+        self.bar.setSizePolicy(keep)
+        self.bar.hide()
+        self.body.addWidget(self.bar)
 
-        notes = result.notes()
-        if notes:
-            body = QLabel("\n".join("· " + n for n in notes), self)
-            body.setWordWrap(True)
-            body.setStyleSheet(theme.css("color: @text; margin-top: 4px;"))
-            layout.addWidget(body)
+        self.skip_btn = self.button("이 버전 건너뛰기", self._skip, left=True)
+        self.later_btn = self.button("나중에", self.reject)
+        ready = self.folder is not None
+        self.go_btn = self.button("지금 적용" if ready else "내려받고 적용",
+                                  self._go, main=True)
+        self._tell("내려받기가 끝났습니다. 바로 적용할 수 있습니다." if ready
+                   else "아직 내려받지 않았습니다.")
 
-        self.status = QLabel("", self)
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet(theme.css("color: @sub; margin-top: 10px;"))
-        layout.addWidget(self.status)
-
-        self.bar = QProgressBar(self)
-        self.bar.setVisible(False)
-        self.bar.setTextVisible(True)
-        layout.addWidget(self.bar)
-
-        row = QHBoxLayout()
-        self.skip_btn = QPushButton("이 버전 건너뛰기", self)
-        self.skip_btn.clicked.connect(self._skip)
-        row.addWidget(self.skip_btn)
-        row.addStretch(1)
-        self.later_btn = QPushButton("나중에", self)
-        self.later_btn.clicked.connect(self.reject)
-        row.addWidget(self.later_btn)
-        self.go_btn = QPushButton(self)
-        self.go_btn.setDefault(True)
-        self.go_btn.clicked.connect(self._go)
-        row.addWidget(self.go_btn)
-        layout.addLayout(row)
-
-        if self.folder is not None:
-            self.status.setText("내려받기가 끝났습니다. 바로 적용할 수 있습니다.")
-            self.go_btn.setText("지금 적용")
-        else:
-            self.go_btn.setText("내려받고 적용")
+    def _tell(self, text, token="dock_sub"):
+        self.status.paint(token)
+        self.status.say(text)
+        if self.isVisible():
+            self.fit()
 
     # ---------------------------------------------------------- 단추 동작
     def _skip(self):
@@ -124,10 +106,11 @@ class UpdateDialog(QDialog):
             self._install()
             return
         self._busy(True)
-        self.status.setText("새 버전을 내려받는 중입니다…")
-        self.bar.setVisible(True)
-        self.bar.setRange(0, 0)           # 전체 크기를 모를 때는 흐르는 막대
-        self.worker = DownloadWorker(self)
+        self.later_btn.setEnabled(True)   # 받는 동안에는 그만둘 수 있다
+        self._tell("새 버전을 내려받는 중입니다…")
+        self.bar.set_part(None)
+        self.bar.show()
+        self.worker = DownloadWorker()
         self.worker.progress.connect(self._on_progress)
         self.worker.done.connect(self._on_downloaded)
         self.worker.start()
@@ -136,52 +119,50 @@ class UpdateDialog(QDialog):
         for button in (self.go_btn, self.skip_btn, self.later_btn):
             button.setEnabled(not busy)
 
+    def _failed(self, message):
+        self.bar.hide()
+        self._busy(False)
+        self._tell(message, "dock_bad")
+
     def _on_progress(self, got, total):
+        got_mb = got / 1048576.0
         if total > 0:
-            self.bar.setRange(0, total)
-            self.bar.setValue(got)
-            self.bar.setFormat("%.1f / %.1f MB"
-                               % (got / 1048576.0, total / 1048576.0))
+            self.bar.set_part(got / float(total))
+            self._tell("새 버전을 내려받는 중입니다…  %.1f / %.1f MB"
+                       % (got_mb, total / 1048576.0))
         else:
-            self.bar.setFormat("%.1f MB 받는 중" % (got / 1048576.0))
+            self._tell("새 버전을 내려받는 중입니다…  %.1f MB" % got_mb)
 
     def _on_downloaded(self, ok, message, folder):
         self.worker = None
         if not ok:
-            self.bar.setVisible(False)
-            self._busy(False)
-            self.status.setText(message)
-            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
+            self._failed(message)
             return
         self.folder = folder
         self._install()
 
     def _install(self):
         self._busy(True)
-        self.bar.setVisible(True)
-        self.bar.setRange(0, 0)
-        self.status.setStyleSheet(theme.css("color: @sub; margin-top: 10px;"))
-        self.status.setText("파일을 바꿔 끼우는 중입니다…")
+        self._installing = True
+        self.closer.setEnabled(False)
+        self.bar.set_part(None)
+        self.bar.show()
+        self._tell("파일을 바꿔 끼우는 중입니다…")
         # 화면이 멈춘 것처럼 보이지 않도록 한 박자 뒤에 실행한다
         QTimer.singleShot(60, self._do_install)
 
     def _do_install(self):
         try:
             count, backup, skipped = updater.install(self.folder)
-        except updater.UpdateError as exc:
-            self.bar.setVisible(False)
-            self._busy(False)
-            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
-            self.status.setText(str(exc))
-            return
         except Exception as exc:
-            self.bar.setVisible(False)
-            self._busy(False)
-            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
-            self.status.setText("바꾸는 중 문제가 생겼습니다.\n(%s)" % exc)
+            self._installing = False
+            self.closer.setEnabled(True)
+            self._failed(str(exc) if isinstance(exc, updater.UpdateError)
+                         else "바꾸는 중 문제가 생겼습니다.\n(%s)" % exc)
             return
 
         self.installed = True
+        self._installing = False
         CONFIG["update_skip_version"] = ""
         CONFIG.save()
         updater.cleanup_work()
@@ -191,19 +172,29 @@ class UpdateDialog(QDialog):
             note += ("\n다만 %s 는 지금 쓰는 중이라 바꾸지 못했습니다. "
                      "프로그램 동작에는 지장이 없습니다." % ", ".join(skipped))
         note += "\n예전 파일은 여기에 백업해 두었습니다.\n%s" % backup
-
-        answer = QMessageBox.question(
-            self, "업데이트 완료",
-            note + "\n\n새 버전으로 쓰려면 프로그램을 다시 시작해야 합니다."
-                   "\n지금 다시 시작할까요?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        self.restart = answer == QMessageBox.Yes
+        self.hide()
+        box = MessageBox()
+        box.setWindowTitle("업데이트 완료")
+        box.setText("다시 시작하면 새 버전으로 바뀝니다.")
+        box.setInformativeText(note)
+        again = box.addButton("지금 다시 시작", MessageBox.AcceptRole)
+        box.addButton("나중에", MessageBox.RejectRole)
+        box.exec()
+        self.restart = box.clickedButton() is again
         self.accept()
 
-    def closeEvent(self, event):
-        if self.worker is not None and self.worker.isRunning():
-            self.worker.wait(3000)
-        super().closeEvent(event)
+    def reject(self):
+        """Esc · × · 나중에. 파일을 바꾸는 도중에는 닫지 않는다."""
+        if self._installing:
+            return
+        worker, self.worker = self.worker, None
+        if worker is not None and worker.isRunning():
+            # 받던 것은 버린다. 도는 중에 지우면 프로그램이 죽으므로
+            # 스스로 끝날 때까지 들고 있는다.
+            worker.progress.disconnect(self._on_progress)
+            worker.done.disconnect(self._on_downloaded)
+            _leaving[:] = [w for w in _leaving if w.isRunning()] + [worker]
+        super().reject()
 
 
 # ------------------------------------------------------------ 지휘자
@@ -252,14 +243,13 @@ class UpdateManager(QObject):
 
         if result.status == "error":
             if not self.quiet:
-                QMessageBox.warning(None, "업데이트 확인", result.message)
+                MessageBox.warning(None, "업데이트 확인", result.message)
             return
 
         if result.status == "none":
             if not self.quiet:
-                QMessageBox.information(
-                    None, "업데이트 확인",
-                    result.message or "이미 최신 버전입니다.")
+                toast.notice("업데이트",
+                             result.message or "이미 최신 버전입니다.")
             return
 
         self.pending = result
@@ -286,7 +276,7 @@ class UpdateManager(QObject):
         if not ok:
             # 자동으로 받다 실패해도 방해하지 않는다. 창에서 다시 받으면 된다.
             if not self.quiet:
-                QMessageBox.warning(None, "업데이트", message)
+                MessageBox.warning(None, "업데이트", message)
             return
         self.ready_folder = folder
         self.app.refresh_update_menu()
@@ -313,6 +303,10 @@ class UpdateManager(QObject):
                 "새 버전 v%s 를 받는 중입니다" % self.pending.version,
                 "다 받으면 알려 드립니다. 잠시만 기다려 주세요.")
             return
+        if any(worker.isRunning() for worker in _leaving):
+            self.app.notify("업데이트", "앞서 받던 것을 정리하고 있습니다. "
+                                        "잠시 뒤에 다시 눌러 주세요.")
+            return
         dialog = UpdateDialog(self.pending, self.ready_folder)
         dialog.setWindowIcon(self.app.icon)
         dialog.setAttribute(Qt.WA_DeleteOnClose, False)
@@ -336,6 +330,6 @@ class UpdateManager(QObject):
 
     def stop(self):
         """프로그램을 끌 때 돌고 있는 일꾼을 정리한다."""
-        for worker in (self.checker, self.downloader):
+        for worker in (self.checker, self.downloader, *_leaving):
             if worker is not None and worker.isRunning():
                 worker.wait(2000)

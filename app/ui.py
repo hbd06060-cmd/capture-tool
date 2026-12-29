@@ -136,7 +136,8 @@ class IconButton(QAbstractButton):
     """아이콘(과 글자)이 든 둥근 단추.
 
     tone: "dock" 짙은 막대 위 · "plain" 바탕 위 · "soft" 옅은 바탕 ·
-          "primary" 주요 · "accept"/"deny" 알림 속 단추
+          "primary" 주요 · "accept"/"deny" 알림 속 단추 ·
+          "glass" 비치는 카드 위의 보조 단추
     """
 
     TONES = {   # 바탕, 올렸을 때, 글자, 골랐을 때 바탕, 골랐을 때 글자
@@ -148,6 +149,7 @@ class IconButton(QAbstractButton):
         "accept": ("dock_on", "dock_on", "on_dock_on", "dock_on",
                    "on_dock_on"),
         "deny": (None, "dock_hover", "on_dock", "dock_on", "on_dock_on"),
+        "glass": (None, None, "on_dock", None, "on_dock"),
         "segment": (None, "track", "sub", "track_on", "#141414"),
         "danger": (None, "raised", "bad", "raised", "bad"),
     }
@@ -169,6 +171,7 @@ class IconButton(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover, True)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self._ring = False               # Tab 키로 옮겨 왔을 때의 테두리
         self.clicked.connect(self._pressed_once)
 
     def bind(self, action):
@@ -193,6 +196,15 @@ class IconButton(QAbstractButton):
         if self._action is None:         # 묶인 단추는 동작 쪽이 정한다
             super().nextCheckState()
 
+    def show_ring(self):
+        """키보드로 옮겨 왔다는 테두리를 보인다."""
+        self._ring = True
+        self.update()
+
+    def focusOutEvent(self, event):
+        self._ring = False
+        super().focusOutEvent(event)
+
     def _pressed_once(self):
         if self._action is not None:
             self._action.trigger()
@@ -209,7 +221,7 @@ class IconButton(QAbstractButton):
         if self.below:
             font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
         font.setWeight(QFont.DemiBold if self.tone in (
-            "primary", "accept", "deny", "soft", "segment") else QFont.Normal)
+            "primary", "accept", "deny", "glass", "soft", "segment") else QFont.Normal)
         if self.look:
             font.setWeight(QFont.Bold if self.look == "bold"
                            else QFont.Normal)
@@ -244,11 +256,23 @@ class IconButton(QAbstractButton):
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.color(back, 215 if self.isDown() else 255))
             painter.drawRoundedRect(box, radius, radius)
+        if self.tone == "glass" or (self.tone == "accept"
+                                    and not self.isEnabled()):
+            ink = "on_dock"              # 뒤가 비치는 옅은 흰빛
+            lit = self.isEnabled() and self.underMouse()
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 58 if lit else 32))
+            painter.drawRoundedRect(box, radius, radius)
         if self.tone == "deny":
             painter.setPen(QPen(theme.color("dock_line"), 1))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5),
                                     radius, radius)
+        if self._ring:
+            painter.setPen(QPen(theme.color("edge"), 2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(box.adjusted(1, 1, -1, -1),
+                                    radius - 1, radius - 1)
         if self.tone == "primary" and not self.isEnabled():
             ink = "text"                 # 꺼졌을 때는 옅은 단추로
             painter.setPen(Qt.NoPen)
