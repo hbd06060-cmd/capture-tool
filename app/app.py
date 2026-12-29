@@ -40,6 +40,7 @@ class OcrResultDialog(QDialog):
     def __init__(self, text, parent=None):
         super().__init__(parent)
         self.setWindowTitle("추출한 글자")
+        sheet.let_capture(self)
         self.resize(620, 460)
         layout = QVBoxLayout(self)
         info = QLabel("인식된 글자입니다. 필요한 부분을 고쳐서 사용하세요.", self)
@@ -166,6 +167,7 @@ class CaptureApp(QObject):
         self._last_target_hwnd = 0     # 캡처 직전 앞에 있던 남의 창
         self.hotkey_status = {}
         self.hotkey_doctor = None
+        self.settings_dialog = None    # 떠 있는 설정창
         self.closed_pins = []          # 닫은 핀 (되살리기용, 최근 것이 끝)
         self._pins_hidden = False
         self.quick = None              # 캡처 직후 미리보기
@@ -731,11 +733,26 @@ class CaptureApp(QObject):
         return handles
 
     def capture_region(self):
-        if self._busy or self.overlay is not None:
+        if self._busy or self.overlay is not None or self._blocked():
             return
         self._busy = True
         self._close_quick()
         QTimer.singleShot(80, self._start_region)
+
+    def _blocked(self):
+        """파일 고르기 창처럼 다른 창을 모두 막는 것이 떠 있는지.
+
+        그대로 캡처 화면을 띄우면 마우스도 키도 받지 못해 멈춘 것처럼 보인다.
+        """
+        top = QApplication.activeModalWidget()
+        if top is None or top.windowModality() != Qt.ApplicationModal:
+            return False
+        self._pending_scroll = None
+        self._fixed_size = None
+        self.notify("캡처를 시작하지 못했습니다",
+                    "열려 있는 '%s' 창을 먼저 닫아 주세요."
+                    % (top.windowTitle() or "파일 고르기"))
+        return True
 
     def capture_last_region(self):
         """직전에 잡았던 영역을 그대로 다시 찍는다 (같은 자리 반복 캡처)."""
@@ -1468,11 +1485,19 @@ class CaptureApp(QObject):
 
     # ------------------------------------------------------------- 설정
     def open_settings(self):
+        if self.settings_dialog is not None:
+            self.settings_dialog.raise_()
+            self.settings_dialog.activateWindow()
+            return
         dialog = SettingsDialog()
         dialog.setWindowIcon(self.icon)
         dialog.applied.connect(self._settings_applied)
         dialog.check_update_requested.connect(self.check_updates)
-        dialog.exec()
+        self.settings_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self.settings_dialog = None
 
     def _settings_applied(self):
         if theme.known(CONFIG["theme"]) != theme.current():

@@ -162,6 +162,16 @@ class Bar(QWidget):
         painter.end()
 
 
+def let_capture(dialog):
+    """이 창이 떠 있어도 캡처 화면은 마우스와 키를 받게 한다.
+
+    exec() 로 띄운 창은 원래 프로그램의 다른 창을 모두 막는다. 그러면 그 위에
+    뜬 캡처 화면이 멈춘 것처럼 보이고, Esc 도 이 창이 먹어 닫혀 버린다.
+    '부모 창만 막기' 로 바꿔 두면 부모가 없는 캡처 화면은 막히지 않는다.
+    """
+    dialog.setWindowModality(Qt.WindowModal)
+
+
 class Sheet(QDialog):
     """카드 모양 창의 바탕. body 에 내용을, button() 으로 단추를 넣는다."""
 
@@ -169,6 +179,7 @@ class Sheet(QDialog):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint |
                          Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        let_capture(self)
         self.wide = width
         self.default = None               # Enter 로 눌리는 단추
         self._grab = None

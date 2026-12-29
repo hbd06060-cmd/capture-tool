@@ -1680,6 +1680,7 @@ class EditorWindow(QMainWindow):
 
     def _ask_frame(self):
         dialog = QDialog(self)
+        sheet.let_capture(dialog)
         dialog.setWindowTitle("여백 · 테두리")
         form = QFormLayout(dialog)
         margin = QSpinBox(dialog)
@@ -1715,6 +1716,7 @@ class EditorWindow(QMainWindow):
         image = self.canvas.base
         start_w, start_h = image.width(), image.height()
         dialog = QDialog(self)
+        sheet.let_capture(dialog)
         dialog.setWindowTitle("이미지 크기 바꾸기")
         form = QFormLayout(dialog)
         width = QSpinBox(dialog)
@@ -1996,6 +1998,7 @@ class EditorWindow(QMainWindow):
         screen_dpi = 96.0 * (self.devicePixelRatioF() or 1.0)
 
         dialog = QPrintPreviewDialog(printer, self)
+        sheet.let_capture(dialog)
         dialog.setWindowTitle("인쇄 미리보기")
         dialog.resize(900, 760)
         dialog.paintRequested.connect(

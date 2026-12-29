@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+import sheet
 import theme
 import winutil
 from config import CONFIG, HOTKEY_LABELS
@@ -29,6 +30,7 @@ class HotkeyDoctor(QDialog):
     def __init__(self, hwnd, status=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("단축키 진단")
+        sheet.let_capture(self)
         self.resize(780, 600)
         self._hwnd = int(hwnd)
         self._status = dict(status or {})

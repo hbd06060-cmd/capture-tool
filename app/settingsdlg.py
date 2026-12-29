@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog,
 import theme
 import winutil
 from config import CONFIG, DEFAULTS, HOTKEY_LABELS, default_save_dir
+import sheet
 from sheet import MessageBox
 
 NAME_PRESETS = [
@@ -146,6 +147,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("캡처도구 설정")
+        sheet.let_capture(self)
         self._guard = _WheelGuard(self)
         self._build()
         self._load()
