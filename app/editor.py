@@ -982,7 +982,8 @@ class EditorWindow(QMainWindow):
     # 높이가 폭의 이 배수 이상이면 '긴 그림' 으로 보고 폭에만 맞춰 연다
     TALL_RATIO = 1.5
 
-    def __init__(self, image: QImage, saved_path=None, parent=None):
+    def __init__(self, image: QImage, saved_path=None, parent=None,
+                 long_image=False):
         super().__init__(parent)
         self.setWindowTitle("캡처 편집")
         self.setAttribute(Qt.WA_DeleteOnClose, True)
@@ -1018,20 +1019,23 @@ class EditorWindow(QMainWindow):
         self.canvas.selectionChanged.connect(self._selection_changed)
         self._sync_shape_actions(None)
         self._build_status()
-        self._resize_to_image(image)
+        self._resize_to_image(image, long_image)
         self._refresh_actions()
         if saved_path:
             self.info_label.setText("저장됨 → %s" % saved_path)
             self.setWindowTitle("캡처 편집 — %s" % os.path.basename(saved_path))
 
     # ---------------------------------------------------------- 화면 구성
-    def _resize_to_image(self, image):
+    def _resize_to_image(self, image, long_image=False):
         screen = QGuiApplication.primaryScreen()
         available = screen.availableGeometry() if screen else QRect(0, 0, 1280, 800)
         # 100% 는 '그림 1 픽셀 = 화면 실제 1 픽셀' (윈도우 배율과 무관)
         actual = 1.0 / ((screen.devicePixelRatio() if screen else 1.0) or 1.0)
         shown_w = int(image.width() * actual)
         shown_h = int(image.height() * actual)
+        if long_image or image.height() >= image.width() * self.TALL_RATIO:
+            self._open_long(available, actual, shown_w, shown_h)
+            return
         width = min(shown_w + 60, int(available.width() * 0.9))
         height = min(shown_h + 190, int(available.height() * 0.9))
         self.resize(max(760, width), max(520, height))
@@ -1040,13 +1044,21 @@ class EditorWindow(QMainWindow):
                 shown_h + 190 > available.height() * 0.9:
             fit_w = (available.width() * 0.85) / max(1, image.width())
             fit_h = (available.height() * 0.72) / max(1, image.height())
-            # 스크롤 캡처처럼 세로로 긴 그림은 폭에만 맞춘다.
-            # 전체를 한 화면에 넣으면 10% 안팎까지 줄어 글자가 뭉개져 보인다.
-            if image.height() >= image.width() * self.TALL_RATIO:
-                fit = fit_w
-            else:
-                fit = min(fit_w, fit_h)
-            self.canvas.set_zoom(min(actual, fit))
+            self.canvas.set_zoom(min(actual, fit_w, fit_h))
+        self.move(available.center() - self.rect().center())
+
+    def _open_long(self, available, actual, shown_w, shown_h):
+        """스크롤 캡처처럼 긴 그림 — 되도록 원본 크기(100%)로 연다.
+
+        한 화면에 다 넣으면 30% 안팎까지 줄어 글자가 뭉개져 보인다.
+        창을 화면 폭까지 넓히고, 그래도 많이 넘칠 때만 폭에 맞춰 줄인다.
+        조금 넘치는 정도면 줄이지 않는다 (90% 로만 줄여도 글자가 흐려진다).
+        """
+        self.resize(max(760, min(shown_w + 60, available.width() - 16)),
+                    max(520, min(shown_h + 190,
+                                 int(available.height() * 0.9))))
+        fit = (available.width() - 50) / float(max(1, shown_w))
+        self.canvas.set_zoom(actual if fit >= 0.85 else actual * fit)
         self.move(available.center() - self.rect().center())
 
     def _build_toolbars(self):
