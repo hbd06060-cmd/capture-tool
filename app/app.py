@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """캡처도구 본체 — 트레이 상주, 전역 단축키, 캡처 흐름 관리."""
 import ctypes
+import os
 import sys
 import traceback
 
@@ -16,6 +17,7 @@ import appicon
 import cleanup
 import recent
 import saver
+import theme
 import winutil
 from capture import ScreenShot
 from config import CONFIG, HOTKEY_LABELS, VERSION
@@ -39,7 +41,7 @@ class OcrResultDialog(QDialog):
         self.resize(620, 460)
         layout = QVBoxLayout(self)
         info = QLabel("인식된 글자입니다. 필요한 부분을 고쳐서 사용하세요.", self)
-        info.setStyleSheet("color: #555;")
+        theme.style(info, "color: @sub;")
         layout.addWidget(info)
         self.text_edit = QPlainTextEdit(self)
         self.text_edit.setPlainText(text)
@@ -58,7 +60,7 @@ class OcrResultDialog(QDialog):
         row.addWidget(close_btn)
         layout.addLayout(row)
         self.status = QLabel("", self)
-        self.status.setStyleSheet("color: #2e7d32;")
+        theme.style(self.status, "color: @good;")
         layout.addWidget(self.status)
 
     def _copy(self):
@@ -137,6 +139,7 @@ class CaptureApp(QObject):
         super().__init__()
         winutil.set_dpi_aware()
         self.qt_app = QApplication(argv)
+        theme.apply(self.qt_app, CONFIG["theme"])
         self.qt_app.setApplicationName("캡처도구")
         self._load_korean_translation()
         self.qt_app.setQuitOnLastWindowClosed(False)
@@ -212,7 +215,7 @@ class CaptureApp(QObject):
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self.icon)
         self.tray.setToolTip("캡처도구 v%s" % VERSION)
-        menu = QMenu()
+        menu = theme.soften_menu(QMenu())
 
         self._labelled_actions = []    # (QAction, 글자 만드는 함수, 단축키 이름)
 
@@ -553,12 +556,25 @@ class CaptureApp(QObject):
         except Exception:
             pass
 
-    def notify(self, title, message):
+    def notify(self, title, message, actions=()):
         if CONFIG["show_tray_message"]:
+            try:
+                import toast
+                toast.notice(title, message, actions)
+                return
+            except Exception:
+                pass
             try:
                 self.tray.showMessage(title, message, self.icon, 2500)
             except Exception:
                 pass
+
+    def _notify_saved(self, path):
+        def reveal():
+            import quickview
+            quickview._reveal(path)
+        self.notify("저장했습니다", os.path.basename(path),
+                    [("폴더 열기", reveal)])
 
     def _greet(self):
         if CONFIG.get("_greeted"):
@@ -831,7 +847,7 @@ class CaptureApp(QObject):
             frames, image.width(), image.height())
         if note:
             summary += "  ·  " + note
-        window.info_label.setText(summary)
+        window.say(summary, ms=5000)
 
     def _scroll_stitch_failed(self, captured):
         """여러 장 찍었지만 이어붙이지 못했을 때."""
@@ -954,13 +970,13 @@ class CaptureApp(QObject):
             QGuiApplication.clipboard().setImage(image)
             temp_path = recent.store_unsaved(image)
             if not self._show_quick(image, temp_path, "복사함", saved=False):
-                self.notify("복사 완료", "클립보드에 복사했습니다.")
+                self.notify("클립보드에 복사했습니다", "")
             return
         if action == "save":
             path = saver.save_image(image, title)
             if path:
                 if not self._show_quick(image, path, "저장함"):
-                    self.notify("저장 완료", path)
+                    self._notify_saved(path)
             else:
                 QMessageBox.warning(None, "저장 실패",
                                     "파일을 저장하지 못했습니다.\n"
@@ -993,10 +1009,10 @@ class CaptureApp(QObject):
         elif saved_path:
             note = "저장·복사함" if CONFIG["after_copy"] else "저장함"
             if not self._show_quick(image, saved_path, note):
-                self.notify("저장 완료", saved_path)
+                self._notify_saved(saved_path)
         elif CONFIG["after_copy"]:
             if not self._show_quick(image, temp_path, "복사함", saved=False):
-                self.notify("복사 완료", "클립보드에 복사했습니다.")
+                self.notify("클립보드에 복사했습니다", "")
         else:
             self._show_quick(image, temp_path, "캡처함", saved=False)
 
@@ -1027,6 +1043,11 @@ class CaptureApp(QObject):
             self.quick = None
 
     def _close_quick(self):
+        try:
+            import toast
+            toast.clear()                 # 떠 있던 알림이 찍히지 않게
+        except Exception:
+            pass
         if self.quick is not None:
             try:
                 self.quick.close()
@@ -1446,6 +1467,11 @@ class CaptureApp(QObject):
         dialog.exec()
 
     def _settings_applied(self):
+        if CONFIG["theme"] != theme.current():
+            theme.switch(self.qt_app, CONFIG["theme"])
+            self.icon = appicon.app_icon()
+            self.qt_app.setWindowIcon(self.icon)
+            self.tray.setIcon(self.icon)
         self.reload_hotkeys()
         self._refresh_tray_labels()
 

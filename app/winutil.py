@@ -550,6 +550,28 @@ WDA_NONE = 0x00
 WDA_EXCLUDEFROMCAPTURE = 0x11
 
 
+def title_bar(hwnd, dark, color=None):
+    """창 제목 표시줄의 밝기와 색을 정한다.
+
+    밝기는 윈도우 10 2004, 색은 윈도우 11 부터 된다. 안 되면 그대로 둔다.
+    """
+    if not IS_WIN or not hwnd:
+        return False
+    try:
+        def put(attribute, number):
+            value = ctypes.c_int(number)
+            return ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(int(hwnd)), attribute, ctypes.byref(value),
+                ctypes.sizeof(value)) == 0
+        done = put(20, 1 if dark else 0)
+        if color:                                  # "#rrggbb" → 0x00bbggrr
+            red, green, blue = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+            put(35, red | (green << 8) | (blue << 16))
+        return done
+    except Exception:
+        return False
+
+
 def exclude_from_capture(hwnd, enabled=True):
     """이 창을 화면 캡처에 찍히지 않게 한다 (사람 눈에는 그대로 보인다).
 

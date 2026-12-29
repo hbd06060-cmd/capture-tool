@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMessageBox,
                                QProgressBar, QPushButton, QVBoxLayout)
 
+import theme
 import updater
 from config import CONFIG, VERSION
 
@@ -66,7 +67,7 @@ class UpdateDialog(QDialog):
         layout.addWidget(head)
 
         sub = QLabel("지금 쓰시는 버전은 v%s 입니다." % VERSION, self)
-        sub.setStyleSheet("color: #666;")
+        sub.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(sub)
 
         if result.title():
@@ -79,12 +80,12 @@ class UpdateDialog(QDialog):
         if notes:
             body = QLabel("\n".join("· " + n for n in notes), self)
             body.setWordWrap(True)
-            body.setStyleSheet("color: #333; margin-top: 4px;")
+            body.setStyleSheet(theme.css("color: @text; margin-top: 4px;"))
             layout.addWidget(body)
 
         self.status = QLabel("", self)
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("color: #555; margin-top: 10px;")
+        self.status.setStyleSheet(theme.css("color: @sub; margin-top: 10px;"))
         layout.addWidget(self.status)
 
         self.bar = QProgressBar(self)
@@ -150,7 +151,7 @@ class UpdateDialog(QDialog):
             self.bar.setVisible(False)
             self._busy(False)
             self.status.setText(message)
-            self.status.setStyleSheet("color: #c62828; margin-top: 10px;")
+            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
             return
         self.folder = folder
         self._install()
@@ -159,7 +160,7 @@ class UpdateDialog(QDialog):
         self._busy(True)
         self.bar.setVisible(True)
         self.bar.setRange(0, 0)
-        self.status.setStyleSheet("color: #555; margin-top: 10px;")
+        self.status.setStyleSheet(theme.css("color: @sub; margin-top: 10px;"))
         self.status.setText("파일을 바꿔 끼우는 중입니다…")
         # 화면이 멈춘 것처럼 보이지 않도록 한 박자 뒤에 실행한다
         QTimer.singleShot(60, self._do_install)
@@ -170,13 +171,13 @@ class UpdateDialog(QDialog):
         except updater.UpdateError as exc:
             self.bar.setVisible(False)
             self._busy(False)
-            self.status.setStyleSheet("color: #c62828; margin-top: 10px;")
+            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
             self.status.setText(str(exc))
             return
         except Exception as exc:
             self.bar.setVisible(False)
             self._busy(False)
-            self.status.setStyleSheet("color: #c62828; margin-top: 10px;")
+            self.status.setStyleSheet(theme.css("color: @bad; margin-top: 10px;"))
             self.status.setText("바꾸는 중 문제가 생겼습니다.\n(%s)" % exc)
             return
 

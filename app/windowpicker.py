@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """열려 있는 창을 골라서 캡처하는 창."""
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPushButton,
                                QVBoxLayout, QWidget)
 
+import theme
 import windowcap
 
 THUMB = QSize(196, 124)
@@ -15,14 +16,14 @@ CHUNK = 3
 
 def _placeholder(text="미리보기 없음"):
     pixmap = QPixmap(THUMB)
-    pixmap.fill(QColor("#e9edf3"))
+    pixmap.fill(theme.color("raised"))
     painter = QPainter(pixmap)
-    painter.setPen(QPen(QColor("#aab3c0"), 1))
+    painter.setPen(QPen(theme.color("line"), 1))
     painter.drawRect(0, 0, THUMB.width() - 1, THUMB.height() - 1)
-    painter.setPen(QColor("#8b95a5"))
+    painter.setPen(theme.color("hint"))
     painter.drawText(pixmap.rect(), Qt.AlignCenter, text)
     painter.end()
-    return QIcon(pixmap)
+    return theme.plain_icon(pixmap)
 
 
 def _framed(image, exact=True):
@@ -55,7 +56,7 @@ def _framed(image, exact=True):
         painter.setPen(QColor(255, 255, 255))
         painter.drawText(chip_x, chip_y, chip_w, chip_h, Qt.AlignCenter, text)
     painter.end()
-    return QIcon(pixmap)
+    return theme.plain_icon(pixmap)
 
 
 class WindowPicker(QWidget):
@@ -76,7 +77,7 @@ class WindowPicker(QWidget):
 
         top = QHBoxLayout()
         self.count_label = QLabel("", self)
-        self.count_label.setStyleSheet("color: #555;")
+        theme.style(self.count_label, "color: @sub;")
         top.addWidget(self.count_label, 1)
         refresh = QPushButton("새로 고침", self)
         refresh.clicked.connect(self.reload)
@@ -101,7 +102,7 @@ class WindowPicker(QWidget):
         hint = QLabel("창을 두 번 누르면 그 창만 통째로 캡처됩니다. "
                       "다른 창에 가려져 있어도 됩니다.  "
                       "('가려짐' 표시는 미리보기에만 해당합니다)", self)
-        hint.setStyleSheet("color: #777; font-size: 12px;")
+        theme.style(hint, "color: @hint; font-size: 12px;")
         hint.setWordWrap(True)
         bottom.addWidget(hint, 1)
         self.capture_button = QPushButton("이 창 캡처", self)
