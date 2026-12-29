@@ -118,6 +118,15 @@ def collect(app=None) -> str:
     except Exception as exc:
         out.append("  (읽기 실패: %s)" % exc)
 
+    out.append(_line("6. 실행 기록 (갑자기 꺼졌다면 마지막 위치)"))
+    try:
+        from config import base_dir
+        log = base_dir() / "자료" / "실행기록.txt"
+        out.append(log.read_text(encoding="utf-8", errors="replace")[-8000:]
+                   if log.exists() else "  (기록 없음)")
+    except Exception as exc:
+        out.append("  (읽기 실패: %s)" % exc)
+
     return "\n".join(out)
 
 

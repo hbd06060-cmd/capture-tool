@@ -140,6 +140,7 @@ class CaptureApp(QObject):
     def __init__(self, argv):
         super().__init__()
         winutil.set_dpi_aware()
+        winutil.set_app_id()
         self.qt_app = QApplication(argv)
         theme.apply(self.qt_app, CONFIG["theme"])
         self.qt_app.setApplicationName("캡처도구")
@@ -180,6 +181,7 @@ class CaptureApp(QObject):
         self._build_tray()
         self.reload_hotkeys()
         self._fix_autostart()
+        QTimer.singleShot(1500, self._join_start_menu)
         self._greet()
         QTimer.singleShot(2500, self._run_cleanup)
         # 켜자마자 인터넷을 붙잡으면 시작이 느려 보인다. 한숨 돌린 뒤에 확인한다.
@@ -192,6 +194,30 @@ class CaptureApp(QObject):
         folder = QLibraryInfo.path(QLibraryInfo.TranslationsPath)
         if self._translator.load("qtbase_ko", folder):
             self.qt_app.installTranslator(self._translator)
+
+    def _join_start_menu(self):
+        """윈도우 검색에서 찾을 수 있게 시작 메뉴에 넣는다.
+
+        폴더를 옮겼으면 새 위치로 고치고, 직접 지우셨으면 다시 만들지 않는다.
+        """
+        if not winutil.IS_WIN or not CONFIG["start_menu"]:
+            return
+        try:
+            import updater
+            launcher = updater.program_dir() / "캡처도구.exe"
+            link = winutil.start_menu_link()
+            if not link or not launcher.is_file():
+                return
+            if CONFIG["start_menu_target"] == str(launcher):
+                if not os.path.exists(link):
+                    CONFIG["start_menu"] = False
+                    CONFIG.save()
+                return
+            if winutil.set_start_menu(True, str(launcher)):
+                CONFIG["start_menu_target"] = str(launcher)
+                CONFIG.save()
+        except Exception:
+            pass
 
     def _fix_autostart(self):
         """v1.5 까지의 잘못된 자동 실행 등록을 조용히 바로잡는다.

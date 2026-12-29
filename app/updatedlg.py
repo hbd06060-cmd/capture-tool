@@ -16,6 +16,20 @@ from sheet import MessageBox
 
 
 # ------------------------------------------------------- 뒤에서 도는 일꾼
+_workers = []
+
+
+def _launch(worker):
+    """일꾼을 띄우고 완전히 끝날 때까지 붙들고 있는다.
+
+    '다 했다'는 신호는 스레드가 끝나기 직전에 온다. 그때 놓아 버리면
+    돌고 있는 스레드가 지워지면서 프로그램이 통째로 죽을 수 있다.
+    """
+    _workers[:] = [w for w in _workers if not w.isFinished()] + [worker]
+    worker.start()
+    return worker
+
+
 class CheckWorker(QThread):
     """새 버전이 있는지 확인만 한다."""
     done = Signal(object)          # updater.Result
@@ -50,9 +64,6 @@ class DownloadWorker(QThread):
 
 
 # ------------------------------------------------------------- 안내 창
-_leaving = []         # 창을 닫은 뒤에도 끝날 때까지 살려 둘 일꾼
-
-
 class UpdateDialog(sheet.Sheet):
     """새 버전 안내 창. 받아 둔 게 있으면 바로 '지금 적용'으로 시작한다."""
 
@@ -113,7 +124,7 @@ class UpdateDialog(sheet.Sheet):
         self.worker = DownloadWorker()
         self.worker.progress.connect(self._on_progress)
         self.worker.done.connect(self._on_downloaded)
-        self.worker.start()
+        _launch(self.worker)
 
     def _busy(self, busy):
         for button in (self.go_btn, self.skip_btn, self.later_btn):
@@ -189,11 +200,10 @@ class UpdateDialog(sheet.Sheet):
             return
         worker, self.worker = self.worker, None
         if worker is not None and worker.isRunning():
-            # 받던 것은 버린다. 도는 중에 지우면 프로그램이 죽으므로
-            # 스스로 끝날 때까지 들고 있는다.
+            # 받던 것은 버린다 (_launch 가 끝날 때까지 들고 있는다)
+            worker.dropped = True
             worker.progress.disconnect(self._on_progress)
             worker.done.disconnect(self._on_downloaded)
-            _leaving[:] = [w for w in _leaving if w.isRunning()] + [worker]
         super().reject()
 
 
@@ -232,9 +242,9 @@ class UpdateManager(QObject):
 
     def _start_check(self, force, quiet):
         self.quiet = quiet
-        self.checker = CheckWorker(force, self)
+        self.checker = CheckWorker(force)
         self.checker.done.connect(self._on_checked)
-        self.checker.start()
+        _launch(self.checker)
 
     def _on_checked(self, result):
         self.checker = None
@@ -267,9 +277,9 @@ class UpdateManager(QObject):
     def _start_download(self):
         if self.downloader is not None and self.downloader.isRunning():
             return
-        self.downloader = DownloadWorker(self)
+        self.downloader = DownloadWorker()
         self.downloader.done.connect(self._on_downloaded)
-        self.downloader.start()
+        _launch(self.downloader)
 
     def _on_downloaded(self, ok, message, folder):
         self.downloader = None
@@ -303,7 +313,8 @@ class UpdateManager(QObject):
                 "새 버전 v%s 를 받는 중입니다" % self.pending.version,
                 "다 받으면 알려 드립니다. 잠시만 기다려 주세요.")
             return
-        if any(worker.isRunning() for worker in _leaving):
+        if any(worker.isRunning() for worker in _workers
+               if getattr(worker, "dropped", False)):
             self.app.notify("업데이트", "앞서 받던 것을 정리하고 있습니다. "
                                         "잠시 뒤에 다시 눌러 주세요.")
             return
@@ -330,6 +341,6 @@ class UpdateManager(QObject):
 
     def stop(self):
         """프로그램을 끌 때 돌고 있는 일꾼을 정리한다."""
-        for worker in (self.checker, self.downloader, *_leaving):
-            if worker is not None and worker.isRunning():
+        for worker in _workers:
+            if worker.isRunning():
                 worker.wait(2000)
