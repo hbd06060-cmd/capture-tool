@@ -32,6 +32,7 @@ DEFAULTS = {
     "region_history": [],                 # [[x, y, w, h], ...] 최신이 앞
     "region_history_limit": 10,
     # 편집 기본값
+    "theme": "mobbin",
     "pen_color": "#e53935",
     "pen_width": 4,
     "font_size": 24,

@@ -4,10 +4,11 @@ from PySide6.QtCore import (QObject, QPoint, QRect, QSize, Qt, QTimer,
                             Signal)
 from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
                            QImage, QPainter, QPen)
-from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QToolTip, QWidget)
+from PySide6.QtWidgets import (QToolTip, QWidget)
 
 import regions
 import theme
+import ui
 import winutil
 from capture import ScreenShot
 from config import CONFIG
@@ -89,30 +90,6 @@ STEP_NAMES = regions.NAMES
 
 HINT_FADE_MS = 4000
 HINT_FADED = 0.34
-
-_BAR_STYLE = theme.css("""
-QWidget#actionbar {
-    background: @surface;
-    border: 1px solid @line;
-    border-radius: 12px;
-}
-QPushButton {
-    color: @text;
-    background: transparent;
-    border: none;
-    padding: 7px 11px;
-    font-size: 13px;
-    border-radius: 8px;
-    font-weight: 400;
-}
-QPushButton:hover { background: @raised; }
-QPushButton:pressed { background: @hover; }
-QPushButton#primary { color: @on_accent; background: @accent;
-                      font-weight: 600; }
-QPushButton#primary:hover { background: @accent_hover; }
-QPushButton#cancel { color: @bad; }
-""")
-
 
 class SelectionOverlay(QWidget):
     """전체 가상 화면을 덮는 선택 창.
@@ -261,10 +238,10 @@ class SelectionOverlay(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
-        painter.setBrush(theme.color("bg", 232))
-        painter.drawRoundedRect(box, 9, 9)
+        painter.setBrush(theme.color("dock", 240))
+        painter.drawRoundedRect(box, height / 2.0, height / 2.0)
         painter.setFont(font)
-        painter.setPen(theme.color("text"))
+        painter.setPen(theme.color("on_dock"))
         painter.drawText(box, Qt.AlignCenter, self._message)
         painter.restore()
 
@@ -398,31 +375,31 @@ class SelectionOverlay(QWidget):
                 self.edges = None
 
     def _build_bar(self):
-        bar = QWidget(self)
-        bar.setObjectName("actionbar")
-        bar.setStyleSheet(_BAR_STYLE)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(2)
+        bar = ui.Pill("dock", 22, self, pad=(7, 6))
         buttons = [
-            ("편집", "edit", "primary", "선택 영역을 편집창에서 엽니다 (Enter)"),
-            ("핀 고정", "pin", "", "화면 위에 항상 띄워 둡니다"),
-            ("글자 추출", "ocr", "", "이미지 속 글자를 텍스트로 뽑습니다 (T)"),
-            ("QR", "qr", "", "QR 코드를 읽습니다 (Q)"),
-            ("스크롤", "scroll", "", "아래로 스크롤하며 여러 장을 이어붙입니다 (S)"),
-            ("복사", "copy", "", "클립보드에만 복사합니다 (Ctrl+C)"),
-            ("저장", "save", "", "파일로 바로 저장합니다 (Ctrl+S)"),
-            ("취소", "cancel", "cancel", "선택을 취소합니다 (Esc)"),
+            ("편집", "edit", "pen", "선택 영역을 편집창에서 엽니다 (Enter)"),
+            ("핀", "pin", "pin", "화면 위에 항상 띄워 둡니다"),
+            ("글자 추출", "ocr", "ocr", "이미지 속 글자를 텍스트로 뽑습니다 (T)"),
+            ("QR", "qr", "qr", "QR 코드를 읽습니다 (Q)"),
+            ("스크롤", "scroll", "scroll",
+             "아래로 스크롤하며 여러 장을 이어붙입니다 (S)"),
+            None,
+            ("복사", "copy", "copy", "클립보드에만 복사합니다 (Ctrl+C)"),
+            ("저장", "save", "save", "파일로 바로 저장합니다 (Ctrl+S)"),
+            None,
+            ("취소", "cancel", "close", "선택을 취소합니다 (Esc)"),
         ]
-        for text, action, obj, tip in buttons:
-            btn = QPushButton(text, bar)
-            if obj:
-                btn.setObjectName(obj)
-            btn.setToolTip(tip)
-            btn.setCursor(Qt.ArrowCursor)
-            btn.setFocusPolicy(Qt.NoFocus)
-            btn.clicked.connect(lambda _=False, a=action: self._bar_clicked(a))
-            layout.addWidget(btn)
+        for item in buttons:
+            if item is None:
+                bar.separator()
+                continue
+            text, action, icon, tip = item
+            button = ui.IconButton(icon, text,
+                                   "accept" if action == "edit" else "dock",
+                                   bar, below=True, size=21)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _=False, a=action: self._bar_clicked(a))
+            bar.row.addWidget(button)
         bar.adjustSize()
         return bar
 
@@ -654,19 +631,19 @@ class SelectionOverlay(QWidget):
         if sel.isEmpty() and self._ruler and not self._dragging:
             self._draw_ruler(painter)
         elif sel.isEmpty() and self._hover_rect is not None:
-            painter.setPen(QPen(theme.color("accent", 220), 2))
+            painter.setPen(QPen(theme.color("mark", 220), 2))
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._hover_rect.adjusted(0, 0, -1, -1))
             self._draw_level_chip(painter, self._hover_rect)
 
         # 4. 선택 테두리 + 조절점
         if not sel.isEmpty():
-            painter.setPen(QPen(theme.color("accent"), 2))
+            painter.setPen(QPen(theme.color("mark"), 2))
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(sel.adjusted(0, 0, -1, -1))
             if self._finished_selection:
-                painter.setPen(QPen(QColor(255, 255, 255), 1))
-                painter.setBrush(theme.color("accent"))
+                painter.setPen(QPen(QColor(0, 0, 0, 120), 1))
+                painter.setBrush(theme.color("mark"))
                 for point in self._handle_points(sel).values():
                     painter.drawRect(QRect(point.x() - HANDLE // 2,
                                            point.y() - HANDLE // 2,
@@ -756,8 +733,8 @@ class SelectionOverlay(QWidget):
         painter.setOpacity(self._hint_opacity)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 34), 1))
-        painter.setBrush(theme.color("bg", 224))
-        painter.drawRoundedRect(box, 11, 11)
+        painter.setBrush(theme.color("dock", 232))
+        painter.drawRoundedRect(box, 20, 20)
 
         pad = 16
         y = box.top() + pad
@@ -768,13 +745,13 @@ class SelectionOverlay(QWidget):
                 cap = QRect(x, y + (row_h - 9 - key_h) // 2, key_w, key_h)
                 painter.setPen(QPen(QColor(255, 255, 255, 92), 1))
                 painter.setBrush(QColor(255, 255, 255, 26))
-                painter.drawRoundedRect(cap, 4, 4)
+                painter.drawRoundedRect(cap, 7, 7)
                 painter.setFont(cap_font)
-                painter.setPen(theme.color("text"))
+                painter.setPen(theme.color("on_dock"))
                 painter.drawText(cap, Qt.AlignCenter, key)
                 x += key_w + 5
             painter.setFont(desc_font)
-            painter.setPen(theme.color("sub"))
+            painter.setPen(theme.color("dock_sub"))
             painter.drawText(QRect(box.left() + pad + keys_w + 14, y,
                                    box.width(), row_h),
                              Qt.AlignLeft | Qt.AlignVCenter, text)
@@ -826,9 +803,10 @@ class SelectionOverlay(QWidget):
             y = rect.top() + 5
         x = max(2, min(x, self.width() - width - 2))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.color("accent", 240))
-        painter.drawRoundedRect(QRect(x, y, width, height), 4, 4)
-        painter.setPen(theme.color("on_accent"))
+        painter.setBrush(theme.color("mark", 245))
+        painter.drawRoundedRect(QRect(x, y, width, height), height / 2.0,
+                                height / 2.0)
+        painter.setPen(theme.color("on_mark"))
         painter.drawText(QRect(x, y, width, height), Qt.AlignCenter, text)
 
     def _draw_size_label(self, painter, sel):
@@ -839,7 +817,7 @@ class SelectionOverlay(QWidget):
         font.setPointSize(10)
         painter.setFont(font)
         metrics = QFontMetrics(font)
-        pad = 6
+        pad = 10
         w = metrics.horizontalAdvance(text) + pad * 2
         h = metrics.height() + pad
         x = sel.left()
@@ -849,7 +827,7 @@ class SelectionOverlay(QWidget):
         x = max(2, min(x, self.width() - w - 2))
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(0, 0, 0, 200))
-        painter.drawRoundedRect(QRect(x, y, w, h), 4, 4)
+        painter.drawRoundedRect(QRect(x, y, w, h), h / 2.0, h / 2.0)
         painter.setPen(QColor(255, 255, 255))
         painter.drawText(QRect(x, y, w, h), Qt.AlignCenter, text)
 
@@ -872,15 +850,15 @@ class SelectionOverlay(QWidget):
         if box.bottom() > self.height() - 4:
             box.moveTop(pos.y() - box.height() - 18)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.color("bg", 235))
-        painter.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 6, 6)
+        painter.setBrush(theme.color("dock", 242))
+        painter.drawRoundedRect(box.adjusted(-6, -6, 6, 6), 14, 14)
         view = QRect(box.x(), box.y(), view_w, view_h)
         painter.save()
         painter.setClipRect(view)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
         painter.drawImage(view, patch)
         painter.restore()
-        painter.setPen(QPen(theme.color("accent", 200), 1))
+        painter.setPen(QPen(theme.color("mark", 200), 1))
         painter.drawLine(view.center().x(), view.top(),
                          view.center().x(), view.bottom())
         painter.drawLine(view.left(), view.center().y(),
@@ -893,14 +871,14 @@ class SelectionOverlay(QWidget):
         font = QFont()
         font.setPointSize(8)
         painter.setFont(font)
-        painter.setPen(theme.color("sub"))
+        painter.setPen(theme.color("dock_sub"))
         painter.drawText(QRect(box.x(), view.bottom() + 2, view_w, 16),
                          Qt.AlignCenter, label)
         if color is not None:
             painter.setPen(Qt.NoPen)
             painter.setBrush(color)
             painter.drawRect(QRect(box.x() + 2, view.bottom() + 21, 10, 10))
-            painter.setPen(theme.color("sub"))
+            painter.setPen(theme.color("dock_sub"))
             painter.drawText(QRect(box.x() + 14, view.bottom() + 18, view_w - 14, 16),
                              Qt.AlignLeft | Qt.AlignVCenter,
                              "%s  ·  C 복사" % color.name().upper())
@@ -1132,8 +1110,8 @@ class SelectionOverlay(QWidget):
         sel = self.selection.normalized()
         self.bar.adjustSize()
         bw, bh = self.bar.width(), self.bar.height()
-        x = sel.right() - bw
-        y = sel.bottom() + 10
+        x = sel.center().x() - bw // 2       # 고른 영역 가운데 아래
+        y = sel.bottom() + 6
         if y + bh > self.height() - 4:
             y = sel.top() - bh - 10
         if y < 4:

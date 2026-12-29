@@ -20,19 +20,19 @@ import theme
 
 THUMB_W = 250
 THUMB_H = 150
-PAD = 10
+PAD = 14
 
-_STYLE = theme.css("""
+_STYLE = """
 QPushButton {
-    color: @text; background: @raised;
-    border: 1px solid @line; border-radius: 8px;
-    padding: 4px 0px; font-size: 12px;
+    color: @on_dock; background: @dock_hover;
+    border: none; border-radius: 14px;
+    padding: 4px 0px; font-size: 12px; min-height: 21px;
 }
-QPushButton:hover { color: @accent; border-color: @accent; }
+QPushButton:hover { color: @on_dock_on; background: @dock_on; }
 QPushButton#close { border: none; background: transparent; font-size: 14px;
-                    color: @sub; padding: 0px; }
-QPushButton#close:hover { color: @text; }
-""")
+                    color: @dock_sub; padding: 0px; }
+QPushButton#close:hover { color: @on_dock; }
+"""
 
 
 class QuickView(QWidget):
@@ -55,7 +55,7 @@ class QuickView(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
-        self.setStyleSheet(_STYLE)
+        theme.style(self, _STYLE)
 
         dpr = self.devicePixelRatioF() or 1.0
         self.thumb = image.scaled(int(THUMB_W * dpr), int(THUMB_H * dpr),
@@ -66,7 +66,7 @@ class QuickView(QWidget):
         self.thumb_rect = QRect(PAD + (THUMB_W - thumb_w) // 2,
                                 PAD + 20 + (THUMB_H - thumb_h) // 2,
                                 thumb_w, thumb_h)
-        height = PAD + 20 + THUMB_H + 8 + 30 + PAD
+        height = PAD + 20 + THUMB_H + 12 + 30 + PAD
         self.setFixedSize(width, height)
         self._build_buttons()
 
@@ -77,7 +77,7 @@ class QuickView(QWidget):
     def _build_buttons(self):
         close = QPushButton("✕", self)
         close.setObjectName("close")
-        close.setGeometry(self.width() - 30, 6, 22, 20)
+        close.setGeometry(self.width() - 36, 8, 24, 22)
         close.setCursor(Qt.PointingHandCursor)
         close.setToolTip("닫기")
         close.clicked.connect(self.close)
@@ -136,15 +136,15 @@ class QuickView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
-        painter.setBrush(theme.color("bg", 240))
+        painter.setBrush(theme.color("dock", 248))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                                10, 10)
+                                22, 22)
         font = QFont()
         font.setPointSize(9)
         painter.setFont(font)
-        painter.setPen(theme.color("sub"))
+        painter.setPen(theme.color("dock_sub"))
         head = self.note or ("저장됨" if self.saved_path else "캡처됨")
-        painter.drawText(QRect(PAD + 2, 6, self.width() - 50, 20),
+        painter.drawText(QRect(PAD + 2, 9, self.width() - 60, 20),
                          Qt.AlignLeft | Qt.AlignVCenter,
                          "%s · 끌어서 다른 창에 놓기" % head)
         painter.setPen(Qt.NoPen)

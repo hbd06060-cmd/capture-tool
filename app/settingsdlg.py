@@ -7,9 +7,11 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
+                           QPen)
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton,
@@ -65,6 +67,59 @@ class HotkeyEdit(QLineEdit):
         pass
 
 
+class ThemeCard(QAbstractButton):
+    """테마 하나를 작은 편집창 그림으로 보여 주는 카드."""
+
+    def __init__(self, name, label, parent=None):
+        super().__init__(parent)
+        self.colors = theme.THEMES[name]
+        self.setText(label)
+        self.setCheckable(True)
+        self.setFixedSize(230, 176)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def nextCheckState(self):
+        pass                                # 고른 표시는 설정 창이 정한다
+
+    def paintEvent(self, event):
+        c = {k: QColor(v) for k, v in self.colors.items() if v[0] == "#"}
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        box = QRectF(3, 3, self.width() - 6, 140)
+        path = QPainterPath()
+        path.addRoundedRect(box, 16, 16)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(box, c["stage"])
+        p.fillRect(QRectF(3, 3, box.width(), 26), c["bg"])
+        p.setPen(Qt.NoPen)
+        p.setBrush(c["accent"])
+        p.drawRoundedRect(QRectF(182, 9, 36, 14), 7, 7)
+        p.setBrush(QColor("#ffffff"))
+        p.drawRoundedRect(QRectF(55, 40, 120, 58), 3, 3)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#e53935"), 2))
+        p.drawRoundedRect(QRectF(70, 52, 52, 26), 2, 2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(c["dock"])
+        p.drawRoundedRect(QRectF(47, 108, 136, 26), 11, 11)
+        for number in range(5):
+            spot = QRectF(54 + number * 26, 113, 18, 16)
+            p.setBrush(c["dock_on"] if number == 1 else c["dock_hover"])
+            p.drawRoundedRect(spot, 6, 6)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(theme.color("accent"), 3) if self.isChecked()
+                 else QPen(theme.color("line"), 1))
+        p.drawRoundedRect(box.adjusted(-1, -1, 1, 1), 17, 17)
+        font = self.font()
+        font.setBold(self.isChecked())
+        p.setFont(font)
+        p.setPen(theme.color("text"))
+        p.drawText(QRectF(0, 148, self.width(), 24), Qt.AlignCenter, self.text())
+        p.end()
+
+
 class SettingsDialog(QDialog):
     applied = Signal()
     check_update_requested = Signal()
@@ -80,6 +135,7 @@ class SettingsDialog(QDialog):
     def _build(self):
         layout = QVBoxLayout(self)
         tabs = QTabWidget(self)
+        tabs.addTab(self._tab_look(), "화면")
         tabs.addTab(self._tab_general(), "저장 · 동작")
         tabs.addTab(self._tab_recent(), "목록 · 정리")
         tabs.addTab(self._tab_hotkeys(), "단축키")
@@ -97,6 +153,54 @@ class SettingsDialog(QDialog):
         buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(
             self._restore_defaults)
         layout.addWidget(buttons)
+
+    def _tab_look(self):
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 18, 12, 12)
+        layout.setSpacing(14)
+        title = QLabel("테마", page)
+        title.setStyleSheet("font-weight: 600;")
+        layout.addWidget(title)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        self.theme_cards = {}
+        for name, label in theme.LABELS.items():
+            card = ThemeCard(name, label, page)
+            card.clicked.connect(lambda _=False, n=name: self._pick_theme(n))
+            row.addWidget(card)
+            self.theme_cards[name] = card
+        row.addStretch(1)
+        layout.addLayout(row)
+        note = QLabel("확인을 누르면 열려 있는 창에도 바로 적용됩니다.", page)
+        note.setStyleSheet(theme.css("color: @hint;"))
+        layout.addWidget(note)
+
+        hint_box = QGroupBox("캡처할 때 단축키 안내", page)
+        hint_layout = QFormLayout(hint_box)
+        self.hint_combo = QComboBox(hint_box)
+        self.hint_combo.addItem("잠시 뒤 흐려지게 (권장)", "fade")
+        self.hint_combo.addItem("항상 진하게 표시", "always")
+        self.hint_combo.addItem("처음 몇 번만 표시", "count")
+        self.hint_combo.addItem("표시하지 않음", "off")
+        hint_layout.addRow("표시 방식", self.hint_combo)
+        self.hint_count_spin = QSpinBox(hint_box)
+        self.hint_count_spin.setRange(1, 200)
+        self.hint_count_spin.setSuffix(" 번")
+        hint_layout.addRow("표시 횟수", self.hint_count_spin)
+        hint_note = QLabel("캡처할 때 화면 구석에 단축키 목록을 보여줍니다. "
+                           "캡처 중 F1 을 누르면 켜고 끌 수 있습니다.", hint_box)
+        hint_note.setWordWrap(True)
+        hint_note.setStyleSheet(theme.css("color: @sub;"))
+        hint_layout.addRow("", hint_note)
+        layout.addWidget(hint_box)
+        layout.addStretch(1)
+        return page
+
+    def _pick_theme(self, name):
+        name = name if name in self.theme_cards else theme.DEFAULT
+        for key, card in self.theme_cards.items():
+            card.setChecked(key == name)
 
     def _tab_general(self):
         page = QWidget(self)
@@ -194,24 +298,6 @@ class SettingsDialog(QDialog):
         after_layout.addLayout(delay_row)
         outer.addWidget(after_box)
 
-        hint_box = QGroupBox("화면 단축키 안내", page)
-        hint_layout = QFormLayout(hint_box)
-        self.hint_combo = QComboBox(hint_box)
-        self.hint_combo.addItem("잠시 뒤 흐려지게 (권장)", "fade")
-        self.hint_combo.addItem("항상 진하게 표시", "always")
-        self.hint_combo.addItem("처음 몇 번만 표시", "count")
-        self.hint_combo.addItem("표시하지 않음", "off")
-        hint_layout.addRow("표시 방식", self.hint_combo)
-        self.hint_count_spin = QSpinBox(hint_box)
-        self.hint_count_spin.setRange(1, 200)
-        self.hint_count_spin.setSuffix(" 번")
-        hint_layout.addRow("표시 횟수", self.hint_count_spin)
-        hint_note = QLabel("캡처할 때 화면 구석에 단축키 목록을 보여줍니다. "
-                           "캡처 중 F1 을 누르면 켜고 끌 수 있습니다.", hint_box)
-        hint_note.setWordWrap(True)
-        hint_note.setStyleSheet(theme.css("color: @sub;"))
-        hint_layout.addRow("", hint_note)
-        outer.addWidget(hint_box)
         outer.addStretch(1)
         return page
 
@@ -422,7 +508,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.autostart_note)
         self.autostart_check.toggled.connect(
             lambda _=False: self._show_autostart_note())
-        self.tray_msg_check = QCheckBox("저장했을 때 알림 풍선 보여주기", page)
+        self.tray_msg_check = QCheckBox("저장·복사했을 때 알림 보여주기", page)
         layout.addWidget(self.tray_msg_check)
 
         ocr_row = QHBoxLayout()
@@ -460,6 +546,7 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------- 값
     def _load(self):
+        self._pick_theme(CONFIG["theme"])
         self.dir_edit.setText(CONFIG["save_dir"] or "")
         self.pattern_combo.setCurrentText(CONFIG["file_pattern"])
         index = self.format_combo.findData(
@@ -648,6 +735,8 @@ class SettingsDialog(QDialog):
                     "지정한 폴더를 사용할 수 없습니다.\n다른 폴더를 골라 주세요.")
                 return
 
+        CONFIG["theme"] = next(name for name, card in self.theme_cards.items()
+                               if card.isChecked())
         CONFIG["save_dir"] = folder
         CONFIG["file_pattern"] = self.pattern_combo.currentText().strip() or \
             DEFAULTS["file_pattern"]

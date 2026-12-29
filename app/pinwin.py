@@ -127,12 +127,12 @@ class PinWindow(QWidget):
                           self.devicePixelRatioF() or 1.0)
         painter.setBrush(Qt.NoBrush)
         if self.passthrough:
-            pen = QPen(theme.color("accent", 230), 2)
+            pen = QPen(theme.color("edge", 230), 2)
             pen.setStyle(Qt.DashLine)
             painter.setPen(pen)
             painter.drawRect(1, 1, self.width() - 2, self.height() - 2)
         elif self.folded:
-            painter.setPen(QPen(theme.color("accent", 220), 2))
+            painter.setPen(QPen(theme.color("edge", 220), 2))
             painter.drawRect(1, 1, self.width() - 2, self.height() - 2)
         else:
             painter.setPen(QPen(QColor(0, 0, 0, 120), 1))
@@ -244,7 +244,7 @@ class PinWindow(QWidget):
 
     # ------------------------------------------------------------- 메뉴
     def _show_menu(self, pos):
-        menu = QMenu(self)
+        menu = theme.soften_menu(QMenu(self))
 
         def add(text, slot, checked=None, parent_menu=None):
             target = parent_menu or menu

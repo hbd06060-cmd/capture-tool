@@ -13,8 +13,8 @@ def _draw(size: int) -> QPixmap:
     painter.setRenderHint(QPainter.Antialiasing, True)
 
     gradient = QLinearGradient(0, 0, size, size)
-    gradient.setColorAt(0.0, theme.color("raised"))
-    gradient.setColorAt(1.0, theme.color("bg"))
+    gradient.setColorAt(0.0, theme.color("dock"))
+    gradient.setColorAt(1.0, theme.color("dock").darker(150))
     painter.setPen(Qt.NoPen)
     painter.setBrush(gradient)
     radius = size * 0.22
@@ -23,7 +23,7 @@ def _draw(size: int) -> QPixmap:
     # 캡처 프레임 모서리
     margin = size * 0.24
     arm = size * 0.15
-    pen = QPen(theme.color("accent"), max(1.6, size * 0.075))
+    pen = QPen(theme.color("mark"), max(1.6, size * 0.075))
     pen.setCapStyle(Qt.RoundCap)
     painter.setPen(pen)
     left, top = margin, margin
@@ -38,7 +38,7 @@ def _draw(size: int) -> QPixmap:
     painter.drawLine(right, bottom, right, bottom - arm)
 
     painter.setPen(Qt.NoPen)
-    painter.setBrush(theme.color("accent"))
+    painter.setBrush(theme.color("mark"))
     dot = size * 0.13
     painter.drawEllipse(QRectF(size / 2 - dot / 2, size / 2 - dot / 2, dot, dot))
     painter.end()

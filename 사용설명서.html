@@ -665,17 +665,18 @@ footer {
       </div>
 
       <h3>그려 놓은 도형 손보기 <span class="brand-sub">v1.5</span></h3>
-      <p class="section-note">선택 도구(<kbd>V</kbd>)로 도형을 한 번 클릭하면 파란 점선과
-        흰 조절점이 나타납니다.</p>
+      <p class="section-note">도형을 그린 직후에는 저절로 골라져 있어 바로 옮기고 크기를 바꿀 수 있습니다.
+        예전에 그린 것은 선택 도구(<kbd>V</kbd>)로 클릭하면 조절점이 나타납니다.</p>
       <div class="scroll-x">
       <table class="keys">
         <tr><th>동작</th><th>하는 일</th></tr>
         <tr><td><span class="combo"><kbd>모서리의 흰 점</kbd></span></td><td class="what">끌어서 크기를 바꿉니다. <kbd>Shift</kbd>를 함께 누르면 가로세로 비율이 유지됩니다. 직선·화살표는 양 끝점이 조절점입니다.</td></tr>
         <tr><td><span class="combo"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span></td><td class="what">1픽셀씩 옮깁니다 (<kbd>Shift</kbd>는 10픽셀)</td></tr>
-        <tr><td><span class="combo"><kbd>위쪽 줄의 색 · 굵기</kbd></span></td><td class="what">고른 도형에 <b>바로 적용됩니다.</b> 지우고 다시 그릴 필요가 없습니다.</td></tr>
+        <tr><td><span class="combo"><kbd>아래 막대의 색 · 굵기</kbd></span></td><td class="what">고른 도형에 <b>바로 적용됩니다.</b> 지우고 다시 그릴 필요가 없습니다.</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>D</kbd></span></td><td class="what">복제 (조금 옆에 사본이 생깁니다)</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>↑</kbd> / <kbd>↓</kbd></span></td><td class="what">맨 앞으로 / 맨 뒤로 보내기</td></tr>
         <tr><td><span class="combo"><kbd>Delete</kbd></span></td><td class="what">지우기</td></tr>
+        <tr><td><span class="combo"><kbd>글자 더블클릭</kbd></span></td><td class="what">이미 쓴 글자 고치기</td></tr>
       </table>
       </div>
 
@@ -690,7 +691,7 @@ footer {
         <div class="cell"><div class="cell-head"><b>개인정보 자동 가리기</b><kbd>Ctrl+Shift+M</kbd></div><p>글자 인식으로 이메일·휴대폰·전화번호·주민등록번호·카드번호를 찾아, 몇 곳인지 확인받은 뒤 한 번에 모자이크합니다. 글자가 아주 작으면 못 찾을 수 있으니 결과를 한 번 훑어봐 주세요.</p></div>
       </div>
       <p>이 메뉴의 동작은 모두 <kbd>Ctrl</kbd> <kbd>Z</kbd>로 되돌릴 수 있습니다.
-        <b>편집 초기화</b>를 누르면 회전·여백까지 포함해 처음 캡처한 상태로 완전히 돌아갑니다.</p>
+        오른쪽 위 <b>⋯</b> 메뉴의 <b>처음 상태로 되돌리기</b>를 누르면 회전·여백까지 포함해 처음 캡처한 상태로 완전히 돌아갑니다.</p>
 
       <div class="callout">
         <span class="tag">손 도구 (v1.4)</span>
@@ -706,7 +707,7 @@ footer {
     <!-- ---------------------------------------------- 편집 도구 -->
     <section id="edit">
       <h2>편집 도구</h2>
-      <p class="section-note">괄호 안은 단축키입니다. 색과 굵기는 위쪽 막대에서 고릅니다.</p>
+      <p class="section-note">괄호 안은 단축키입니다. 색과 굵기는 도구 막대 바로 위에서 고릅니다.</p>
 
       <div class="grid">
         <div class="cell"><div class="cell-head"><b>선택</b><kbd>V</kbd></div><p>그려 놓은 것을 클릭해 옮기거나 <kbd>Delete</kbd>로 지웁니다.</p></div>
@@ -947,7 +948,8 @@ footer {
           마우스를 올려 두면 사라지지 않습니다.</li>
         <li><b>폴더 분류</b> — 월별(2026-08) 또는 일별 폴더로 자동으로 나눠 담습니다.</li>
         <li><b>지연 캡처 대기 시간</b> — 기본 3초입니다.</li>
-        <li><b>화면 단축키 안내</b> — 캡처할 때 구석에 뜨는 키 안내판을 항상 표시할지, 잠시 뒤 흐려지게 할지, 처음 몇 번만 볼지 정합니다. 캡처 중 <kbd>F1</kbd>로도 켜고 끕니다.</li>
+        <li><b>테마</b> — [화면] 탭에서 Mobbin(밝게)과 치지직(어둡게) 중에 고릅니다. 열려 있는 창에도 바로 적용됩니다.</li>
+        <li><b>캡처할 때 단축키 안내</b> ([화면] 탭) — 캡처할 때 구석에 뜨는 키 안내판을 항상 표시할지, 잠시 뒤 흐려지게 할지, 처음 몇 번만 볼지 정합니다. 캡처 중 <kbd>F1</kbd>로도 켜고 끕니다.</li>
       </ul>
 
       <h3>목록 · 정리</h3>

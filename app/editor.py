@@ -2,24 +2,25 @@
 """캡처 이미지 편집 창."""
 import math
 import os
+import time
 
 from PySide6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
                             Signal)
-from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor, QGuiApplication,
-                           QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
-                               QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit,
-                               QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QPushButton,
-                               QScrollArea, QSizePolicy, QSpinBox, QStatusBar,
-                               QToolBar, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor,
+                           QGuiApplication, QImage, QKeySequence, QPainter,
+                           QPen, qGray)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QDialog,
+                               QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton, QScrollArea,
+                               QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 import imageops
 import saver
 import sharp
 import theme
+import ui
 from config import CONFIG
 from shapes import Shape
 
@@ -38,20 +39,21 @@ TOOLS = [
     ("crop", "자르기", "C", "필요한 부분만 남깁니다"),
 ]
 
-PALETTE = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5",
-           "#5e35b1", "#000000", "#ffffff"]
+PALETTE = [("#e53935", "빨강"), ("#fb8c00", "주황"), ("#fdd835", "노랑"),
+           ("#43a047", "초록"), ("#1e88e5", "파랑"), ("#5e35b1", "보라"),
+           ("#000000", "검정"), ("#ffffff", "흰색")]
 
+# 도구 막대에서 사이를 띄울 자리 (이 도구 앞)
+TOOL_GAPS = ("rect", "pen", "text", "mosaic", "crop")
+# 그리자마자 고른 상태가 되어 바로 옮기고 크기를 바꿀 수 있는 도형
+ADJUSTABLE = ("rect", "ellipse", "arrow", "line", "text")
 
-def _color_icon(color, size=18):
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.setPen(QPen(QColor("#7a7a7a"), 1))
-    painter.setBrush(QColor(color))
-    painter.drawRoundedRect(QRectF(1, 1, size - 2, size - 2), 3, 3)
-    painter.end()
-    return QIcon(pixmap)
+HINTS = {
+    "select": "그린 것을 클릭해 고르세요. 글자는 더블클릭하면 고칠 수 있습니다",
+    "mosaic": "가릴 부분을 드래그",
+    "blur": "흐리게 할 부분을 드래그",
+    "crop": "남길 부분을 드래그",
+}
 
 
 class TextInput(QPlainTextEdit):
@@ -131,6 +133,9 @@ class Canvas(QWidget):
         self._moving_pushed = False
         self._resize_handle = None
         self._editor_box = None
+        self._typed_at = 0.0
+        self._editing = None           # 고쳐 쓰는 중인 글자
+        self._merge = None             # 슬라이더를 끄는 동안 되돌리기를 하나로
 
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -188,6 +193,7 @@ class Canvas(QWidget):
         self.update()
 
     def push_undo(self):
+        self._merge = None
         self._undo.append((self.base, [s.clone() for s in self.shapes],
                            self.next_number))
         if len(self._undo) > 40:
@@ -262,25 +268,26 @@ class Canvas(QWidget):
         painter.scale(self.zoom, self.zoom)
         painter.setRenderHint(QPainter.Antialiasing, True)
         for shape in self.shapes:
-            shape.draw(painter)
+            if shape is not self._editing:
+                shape.draw(painter)
         if self._current is not None:
             self._current.draw(painter)
         if self._drag_rect is not None:
-            pen = QPen(theme.color("accent_deep"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
+            pen = QPen(theme.color("edge"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._drag_rect)
         if self.tool == "crop" and self.crop_rect is not None:
             self._paint_crop(painter)
         if self._selected is not None:
-            pen = QPen(theme.color("accent_deep"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
+            pen = QPen(theme.color("edge"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._selected.bounds())
             self._paint_handles(painter)
         painter.end()
 
-    HANDLE_PIXELS = 8          # 화면에서 보이는 조절점 크기(픽셀)
+    HANDLE_PIXELS = 10         # 화면에서 보이는 조절점 크기(픽셀)
 
     def _handle_size(self):
         """확대해도 조절점은 화면상 같은 크기로 보이게."""
@@ -295,11 +302,11 @@ class Canvas(QWidget):
             return
         size = self._handle_size()
         half = size / 2.0
-        painter.setPen(QPen(theme.color("accent_deep"), max(1.0, 1.2 / self.zoom)))
+        painter.setPen(QPen(theme.color("edge"), max(1.0, 1.2 / self.zoom)))
         painter.setBrush(QColor("#ffffff"))
         for point in spots.values():
-            painter.drawRect(QRectF(point.x() - half, point.y() - half,
-                                    size, size))
+            painter.drawEllipse(QRectF(point.x() - half, point.y() - half,
+                                       size, size))
 
     CROP_HANDLE = 9
 
@@ -322,7 +329,7 @@ class Canvas(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(rect)
         size = self.CROP_HANDLE / max(0.2, self.zoom)
-        painter.setPen(QPen(theme.color("accent_deep"), max(1.0, 1.0 / self.zoom)))
+        painter.setPen(QPen(theme.color("edge"), max(1.0, 1.0 / self.zoom)))
         painter.setBrush(QColor("#ffffff"))
         for point in self._crop_points(rect).values():
             painter.drawRect(QRectF(point.x() - size / 2, point.y() - size / 2,
@@ -435,8 +442,15 @@ class Canvas(QWidget):
             return
         if event.button() != Qt.LeftButton:
             return
+        # 누르는 순간 입력 상자가 먼저 닫히므로 방금 닫혔는지도 본다
+        typing = self._text_box_open() or \
+            time.monotonic() - self._typed_at < 0.15
         self._commit_text_box()
         point = self.to_image(event.position())
+        if typing and self.tool == "text":
+            return                       # 바깥을 누르면 입력을 끝내기만 한다
+        if self.tool not in ("select", "crop") and self._grab_selected(point):
+            return
 
         if self.tool == "select":
             # 이미 고른 도형의 조절점을 먼저 살펴본다
@@ -493,6 +507,54 @@ class Canvas(QWidget):
         self._current = shape
         self.update()
 
+    def _on_outline(self, point):
+        """방금 고른 도형의 선 위인지. 안쪽 빈 곳은 새로 그릴 자리로 남긴다."""
+        shape = self._selected
+        if shape is None or not shape.contains(point):
+            return False
+        reach = max(4.0, 7.0 / max(0.1, self.zoom)) + shape.width / 2.0
+        if shape.kind in ("rect", "ellipse"):
+            inner = shape.raw_bounds().adjusted(reach, reach, -reach, -reach)
+            return not inner.contains(point)
+        if shape.kind in ("line", "arrow"):
+            a, b = shape.points[0], shape.points[-1]
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            length = math.hypot(dx, dy) or 1.0
+            away = abs((point.x() - a.x()) * dy - (point.y() - a.y()) * dx)
+            return away / length <= reach
+        return True
+
+    def _grab_selected(self, point):
+        """그리는 도구를 쓰는 중에도 방금 그린 것은 바로 끌 수 있게 한다."""
+        handle = self._shape_handle_at(point)
+        if handle:
+            self.push_undo()
+            self._resize_handle = handle
+            self._move_last = None
+            return True
+        if self.tool == "text" and not (
+                self._selected is not None and self._selected.contains(point)):
+            for shape in reversed(self.shapes):
+                if shape.kind == "text" and shape.contains(point):
+                    self.select_shape(shape)
+                    break
+        if self._on_outline(point):
+            self._move_last = point
+            return True
+        if self._selected is not None:
+            self.select_shape(None)
+        return False
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.tool in ("select", "text"):
+            point = self.to_image(event.position())
+            for shape in reversed(self.shapes):
+                if shape.kind == "text" and shape.contains(point):
+                    self._move_last = None
+                    self._open_text_box(QPointF(shape.points[0]), shape)
+                    return
+        super().mouseDoubleClickEvent(event)
+
     def mouseMoveEvent(self, event):
         if self._panning:
             self._do_pan(event.globalPosition().toPoint())
@@ -508,6 +570,15 @@ class Canvas(QWidget):
                 handle = self._shape_handle_at(point)
                 self.setCursor(self._HANDLE_CURSORS.get(handle, Qt.ArrowCursor)
                                if handle else Qt.ArrowCursor)
+            elif self._selected is not None and not self._space_held:
+                handle = self._shape_handle_at(point)
+                if handle:
+                    self.setCursor(self._HANDLE_CURSORS.get(
+                        handle, Qt.SizeAllCursor))
+                elif self._on_outline(point):
+                    self.setCursor(Qt.SizeAllCursor)
+                else:
+                    self._restore_cursor()
             return
         if self.tool == "crop":
             self._drag_crop(point)
@@ -518,7 +589,8 @@ class Canvas(QWidget):
             self.update()
             self.changed.emit()
             return
-        if self.tool == "select" and self._selected is not None:
+        if self._selected is not None and self._current is None \
+                and self._drag_rect is None:
             if self._move_last is not None:
                 dx = point.x() - self._move_last.x()
                 dy = point.y() - self._move_last.y()
@@ -637,6 +709,8 @@ class Canvas(QWidget):
             if shape.is_valid():
                 self.push_undo()
                 self.shapes.append(shape)
+                if shape.kind in ADJUSTABLE:
+                    self.select_shape(shape)
             self.update()
 
     @staticmethod
@@ -685,15 +759,10 @@ class Canvas(QWidget):
             return
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace) and \
                 self._selected is not None:
-            self.push_undo()
-            try:
-                self.shapes.remove(self._selected)
-            except ValueError:
-                pass
-            self._selected = None
-            self._resize_handle = None
-            self.selectionChanged.emit(None)
-            self.update()
+            self.delete_selected()
+            return
+        if event.key() == Qt.Key_Escape and self._selected is not None:
+            self.select_shape(None)
             return
         super().keyPressEvent(event)
 
@@ -719,7 +788,7 @@ class Canvas(QWidget):
 
     def _shape_handle_at(self, point):
         """고른 도형의 조절점 위에 마우스가 있으면 그 이름을 돌려준다."""
-        if self.tool != "select" or self._selected is None:
+        if self._selected is None:
             return None
         spots = self._selected.handles()
         if not spots:
@@ -819,7 +888,7 @@ class Canvas(QWidget):
         return True
 
     # --------------------------------------------- 고른 도형 손보기
-    def restyle_selected(self, **changes):
+    def restyle_selected(self, merge=False, **changes):
         """이미 그려 놓은 도형의 색·굵기 등을 지우지 않고 바꾼다."""
         shape = self._selected
         if shape is None:
@@ -834,10 +903,26 @@ class Canvas(QWidget):
                 real[key] = value
         if not real:
             return False
-        self.push_undo()
+        token = (id(shape), tuple(sorted(real)))
+        if not (merge and self._merge == token):
+            self.push_undo()
+            self._merge = token if merge else None
         for key, value in real.items():
             setattr(shape, key, value)
         self.update()
+        self.changed.emit()
+        return True
+
+    def delete_selected(self):
+        """고른 도형을 지운다."""
+        if self._selected is None:
+            return False
+        self.push_undo()
+        try:
+            self.shapes.remove(self._selected)
+        except ValueError:
+            pass
+        self.select_shape(None)
         self.changed.emit()
         return True
 
@@ -903,18 +988,19 @@ class Canvas(QWidget):
         return self._selected
 
     # ---------------------------------------------------------- 글자 입력
-    def _open_text_box(self, point):
+    def _open_text_box(self, point, shape=None):
+        """글자 입력 상자를 연다. shape 를 주면 이미 쓴 글자를 고친다."""
+        if shape is not None:
+            self.select_shape(shape)        # 색·크기 칸도 이 글자에 맞춘다
+            self._editing = shape
+            self.font_size = shape.font_size
+            self.color = QColor(shape.color)
         box = TextInput(self)
-        pixels = max(10, int(self.font_size * self.zoom * 1.33))
-        weight = "700" if self.text_bold else "400"
-        style = "italic" if self.text_italic else "normal"
-        decoration = "underline" if self.text_underline else "none"
-        box.setStyleSheet(
-            "QPlainTextEdit { background: rgba(255,255,255,238);"
-            " border: 1px dashed #00b377; padding: 3px; color: %s;"
-            " font-size: %dpx; font-weight: %s; font-style: %s;"
-            " text-decoration: %s; }"
-            % (self.color.name(), pixels, weight, style, decoration))
+        self._editor_box = (box, point)
+        self._style_text_box()
+        if shape is not None:
+            box.setPlainText(shape.text)
+            box.selectAll()
         box.move(self.to_view(point))
         box.setFixedWidth(max(180, int(260 * self.zoom)))
         box._grow()
@@ -922,14 +1008,34 @@ class Canvas(QWidget):
         box.setFocus()
         box.committed.connect(self._commit_text_box)
         box.cancelled.connect(self._cancel_text_box)
-        self._editor_box = (box, point)
-        self.statusMessage.emit("Enter 줄바꿈 · Ctrl+Enter 완료 · Esc 취소")
+        self.update()
+
+    def _style_text_box(self):
+        """입력 중에 색이나 크기를 바꿔도 바로 보이게 한다."""
+        if not self._editor_box:
+            return
+        box = self._editor_box[0]
+        pixels = max(10, int(self.font_size * self.zoom * 1.33))
+        # 밝은 글자는 어두운 바탕에서 입력해야 보인다
+        back = ("rgba(30,30,30,225)" if qGray(self.color.rgb()) > 150
+                else "rgba(255,255,255,238)")
+        box.setStyleSheet(
+            "QPlainTextEdit { background: %s; border: 2px solid %s;"
+            " border-radius: 8px; padding: 3px; color: %s;"
+            " font-size: %dpx; font-weight: %s; font-style: %s;"
+            " text-decoration: %s; }"
+            % (back, theme.COLORS["edge"], self.color.name(), pixels,
+               "700" if self.text_bold else "400",
+               "italic" if self.text_italic else "normal",
+               "underline" if self.text_underline else "none"))
+        box._grow()
 
     def _close_text_box(self):
         if not self._editor_box:
             return None
         box, point = self._editor_box
         self._editor_box = None
+        self._typed_at = time.monotonic()
         text = box.toPlainText()
         box.hide()
         box.deleteLater()
@@ -937,6 +1043,7 @@ class Canvas(QWidget):
 
     def _cancel_text_box(self):
         self._close_text_box()
+        self._editing = None
         self.update()
 
     def _commit_text_box(self):
@@ -944,7 +1051,16 @@ class Canvas(QWidget):
         if closed is None:
             return
         text, point = closed
-        if text.strip():
+        old, self._editing = self._editing, None
+        if old is not None:
+            if not text.strip():
+                self._selected = old
+                self.delete_selected()
+            elif text.rstrip("\n") != old.text and old in self.shapes:
+                self.push_undo()
+                old.text = text.rstrip("\n")
+                self.changed.emit()
+        elif text.strip():
             self.push_undo()
             shape = Shape("text", self.color, self.pen_width, False,
                           self.font_size, text.rstrip("\n"), 1,
@@ -952,6 +1068,7 @@ class Canvas(QWidget):
                           self.text_underline)
             shape.points = [QPointF(point)]
             self.shapes.append(shape)
+            self.select_shape(shape)
         self.update()
 
     # -------------------------------------------------------------- 자르기
@@ -990,7 +1107,8 @@ class EditorWindow(QMainWindow):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.saved_path = saved_path
         self._saved_clean = saved_path is not None
-        self._syncing = False          # 도구 모음 값을 맞추는 중인지
+        self._syncing = False          # 도구 막대 값을 맞추는 중인지
+        self._hint_text = ""
 
         self.canvas = Canvas(image, self)
         self.canvas.changed.connect(self._refresh_actions)
@@ -1002,29 +1120,36 @@ class EditorWindow(QMainWindow):
         self.scroll.setAlignment(Qt.AlignCenter)
         self.scroll.setWidget(self.canvas)
         self.canvas.scroll_area = self.scroll      # 손 도구·확대 기준점용
-        self.scroll.setStyleSheet(
-            theme.css("QScrollArea { background: @canvas; border: none; }"))
+        theme.style(self.scroll,
+                    "QScrollArea { background: @stage; border: none; }")
+        self.scroll.viewport().setAutoFillBackground(False)
 
-        central = QWidget(self)
-        column = QVBoxLayout(central)
+        self.stage = QWidget(self)
+        self.stage.setObjectName("stage")
+        self.stage.setAttribute(Qt.WA_StyledBackground, True)
+        theme.style(self.stage, "QWidget#stage { background: @stage; }")
+        column = QVBoxLayout(self.stage)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
+        self._make_actions()
+        self.header = self._build_header()
+        self.options = self._build_options()
+        self.dock = self._build_dock()
+        column.addWidget(self.header)
         column.addWidget(self.scroll, 1)
-        self.crop_bar = self._build_crop_bar()
-        column.addWidget(self.crop_bar)
-        self.crop_bar.hide()
-        self.setCentralWidget(central)
+        column.addWidget(self._centered(self.options, 62))
+        column.addWidget(self._dock_row())
+        self.setCentralWidget(self.stage)
+        self.notice = ui.Notice(self.stage)
+        self.notice.lift = self.dock.sizeHint().height() + 54
+        self.setMinimumSize(900, 560)
 
-        self._build_toolbars()
-        # 도구 모음이 만들어진 뒤에 연결해야 값을 맞출 수 있다
         self.canvas.selectionChanged.connect(self._selection_changed)
-        self._sync_shape_actions(None)
-        self._build_status()
+        self._set_tool("rect")
         self._resize_to_image(image, long_image)
         self._refresh_actions()
         if saved_path:
-            self.info_label.setText("저장됨 → %s" % saved_path)
-            self.setWindowTitle("캡처 편집 — %s" % os.path.basename(saved_path))
+            self._said_saved(saved_path)
 
     # ---------------------------------------------------------- 화면 구성
     def _resize_to_image(self, image, long_image=False):
@@ -1037,14 +1162,15 @@ class EditorWindow(QMainWindow):
         if long_image or image.height() >= image.width() * self.TALL_RATIO:
             self._open_long(available, actual, shown_w, shown_h)
             return
+        chrome = self._chrome_height()
         width = min(shown_w + 60, int(available.width() * 0.9))
-        height = min(shown_h + 190, int(available.height() * 0.9))
-        self.resize(max(760, width), max(520, height))
+        height = min(shown_h + chrome, int(available.height() * 0.9))
+        self.resize(max(900, width), max(560, height))
         self.canvas.set_zoom(actual)
         if shown_w + 60 > available.width() * 0.9 or \
-                shown_h + 190 > available.height() * 0.9:
+                shown_h + chrome > available.height() * 0.9:
             fit_w = (available.width() * 0.85) / max(1, image.width())
-            fit_h = (available.height() * 0.72) / max(1, image.height())
+            fit_h = (available.height() * 0.9 - chrome) / max(1, image.height())
             self.canvas.set_zoom(min(actual, fit_w, fit_h))
         self.move(available.center() - self.rect().center())
 
@@ -1055,286 +1181,354 @@ class EditorWindow(QMainWindow):
         창을 화면 폭까지 넓히고, 그래도 많이 넘칠 때만 폭에 맞춰 줄인다.
         조금 넘치는 정도면 줄이지 않는다 (90% 로만 줄여도 글자가 흐려진다).
         """
-        self.resize(max(760, min(shown_w + 60, available.width() - 16)),
-                    max(520, min(shown_h + 190,
+        self.resize(max(900, min(shown_w + 60, available.width() - 16)),
+                    max(560, min(shown_h + self._chrome_height(),
                                  int(available.height() * 0.9))))
         fit = (available.width() - 50) / float(max(1, shown_w))
         self.canvas.set_zoom(actual if fit >= 0.85 else actual * fit)
         self.move(available.center() - self.rect().center())
 
-    def _build_toolbars(self):
-        bar = QToolBar("도구", self)
-        bar.setMovable(False)
-        bar.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.addToolBar(Qt.TopToolBarArea, bar)
+    def _make_actions(self):
+        """단추·메뉴·단축키가 함께 쓰는 동작들."""
         self._tool_group = QActionGroup(self)
         self._tool_group.setExclusive(True)
         self._tool_actions = {}
         for key, label, shortcut, tip in TOOLS:
             action = QAction(label, self)
             action.setCheckable(True)
-            action.setToolTip("%s  (%s)" % (tip, shortcut))
+            action.setToolTip(tip)
             action.setShortcut(QKeySequence(shortcut))
             action.triggered.connect(lambda _=False, k=key: self._set_tool(k))
             self._tool_group.addAction(action)
-            bar.addAction(action)
+            self.addAction(action)
             self._tool_actions[key] = action
-        self._tool_actions["rect"].setChecked(True)
 
-        bar.addSeparator()
-        self.color_button = QToolButton(self)
-        self.color_button.setText("색")
-        self.color_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.color_button.setIcon(_color_icon(self.canvas.color))
-        self.color_button.clicked.connect(self._pick_color)
-        bar.addWidget(self.color_button)
-        for color in PALETTE:
-            btn = QToolButton(self)
-            btn.setIcon(_color_icon(color))
-            btn.setAutoRaise(True)
-            btn.setToolTip(color)
-            btn.clicked.connect(lambda _=False, c=color: self._apply_color(QColor(c)))
-            bar.addWidget(btn)
+        def make(text, shortcut, slot, tip=""):
+            action = QAction(text, self)
+            if isinstance(shortcut, (list, tuple)):
+                action.setShortcuts([QKeySequence(k) for k in shortcut])
+            elif shortcut:
+                action.setShortcut(QKeySequence(shortcut))
+            action.setToolTip(tip or text)
+            action.triggered.connect(lambda _=False: slot())
+            self.addAction(action)       # 메뉴를 열지 않아도 단축키가 듣게
+            return action
 
-        bar.addSeparator()
-        bar.addWidget(QLabel(" 굵기 "))
-        self.width_spin = QSpinBox(self)
-        self.width_spin.setRange(1, 40)
-        self.width_spin.setValue(self.canvas.pen_width)
-        self.width_spin.setFixedWidth(56)
-        self.width_spin.valueChanged.connect(self._set_width)
-        bar.addWidget(self.width_spin)
+        self.undo_action = make("실행 취소", "Ctrl+Z", self.canvas.undo)
+        self.redo_action = make("다시 실행", ["Ctrl+Y", "Ctrl+Shift+Z"],
+                                self.canvas.redo)
+        self.reset_action = make("처음 상태로 되돌리기", None,
+                                 self._reset_edits)
+        self.save_action = make("저장", "Ctrl+S", self.save,
+                                "설정한 폴더에 저장합니다")
+        self.save_as_action = make("다른 이름으로 저장…", "Ctrl+Shift+S",
+                                   self.save_as)
+        self.copy_action = make("복사", "Ctrl+C", self.copy_to_clipboard,
+                                "클립보드로 복사합니다")
+        self.pin_action = make("핀 고정", "Ctrl+T", self.pin,
+                               "화면 위에 항상 띄워 둡니다")
+        self.ocr_action = make("글자 추출", "Ctrl+E", self.run_ocr,
+                               "그림 속 글자를 텍스트로 뽑습니다")
+        self.print_action = make("인쇄…", "Ctrl+P", self.print_image)
+        self.close_action = make("닫기", "Ctrl+W", self.close)
+        self.zoom_in = make("확대", ["Ctrl++", "Ctrl+="],
+                            lambda: self._zoom_by(1.25))
+        self.zoom_out = make("축소", "Ctrl+-", lambda: self._zoom_by(0.8))
+        self.zoom_full = make("원래 크기로 보기", "Ctrl+0",
+                              lambda: self._set_zoom(
+                                  1.0 / (self.devicePixelRatioF() or 1.0)))
+        self.zoom_fit = make("창에 맞춰 보기", "Ctrl+9", self.fit_to_window)
 
-        self._font_only = [bar.addWidget(QLabel(" 글자크기 "))]
-        self.font_spin = QSpinBox(self)
-        self.font_spin.setRange(8, 160)
-        self.font_spin.setValue(self.canvas.font_size)
-        self.font_spin.setFixedWidth(60)
-        self.font_spin.valueChanged.connect(self._set_font_size)
-        self._font_only.append(bar.addWidget(self.font_spin))
+        self.copy_shape = make("복제", "Ctrl+D", self._duplicate_shape,
+                               "하나 더 만듭니다")
+        self.to_front = make("맨 앞으로", "Ctrl+Shift+Up",
+                             lambda: self._order_shape(True))
+        self.to_back = make("맨 뒤로", "Ctrl+Shift+Down",
+                            lambda: self._order_shape(False))
+        self.remove_shape = make("지우기", None, self.canvas.delete_selected,
+                                 "지웁니다  (Delete)")
+        self._shape_actions = [self.copy_shape, self.to_front, self.to_back,
+                               self.remove_shape]
 
-        self.fill_check = QCheckBox("채우기", self)
-        self.fill_check.setToolTip("사각형/타원 안쪽을 반투명하게 채웁니다")
-        self.fill_check.toggled.connect(self._set_fill)
-        self.fill_action = bar.addWidget(self.fill_check)
+        self.redact_action = make(
+            "개인정보 자동 가리기", "Ctrl+Shift+M", self.auto_redact,
+            "이메일·전화번호·주민등록번호·카드번호를 찾아 모자이크합니다")
 
-        # 글자 도구를 골랐을 때만 보이는 항목
-        self.style_buttons = {}
-        self._text_only = []
-        for key, label, tip, default in (
-                ("bold", "굵게", "글자를 굵게", True),
-                ("italic", "기울임", "글자를 기울여서", False),
-                ("underline", "밑줄", "글자에 밑줄", False)):
-            button = QToolButton(self)
-            button.setText(label)
-            button.setCheckable(True)
-            button.setChecked(default)
-            button.setToolTip(tip)
-            button.toggled.connect(
-                lambda on, k=key: self._set_text_style(k, on))
-            self._text_only.append(bar.addWidget(button))
-            self.style_buttons[key] = button
+        menu = self.image_menu = QMenu(self)
+        for item in self._image_items():
+            if item is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(make(*item))
+        menu.addSeparator()
+        menu.addAction(self.redact_action)
 
-        # 모자이크·흐리게를 골랐을 때만 보이는 항목
-        self._level_only = [bar.addWidget(QLabel(" 가림 강도 "))]
-        self.level_combo = QComboBox(self)
-        self.level_combo.addItem("약하게", 0)
-        self.level_combo.addItem("보통", 1)
-        self.level_combo.addItem("강하게", 2)
-        self.level_combo.setCurrentIndex(1)
-        self.level_combo.setToolTip("모자이크와 흐리게의 세기")
-        self.level_combo.currentIndexChanged.connect(
-            lambda: setattr(self.canvas, "mosaic_level",
-                            self.level_combo.currentData()))
-        self._level_only.append(bar.addWidget(self.level_combo))
+        menu = self.more_menu = QMenu(self)
+        menu.setProperty("right", True)
+        for action in (self.save_as_action, self.print_action, None,
+                       self.zoom_full, self.zoom_fit, None,
+                       self.reset_action, None, self.close_action):
+            if action is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(action)
+        for menu in (self.image_menu, self.more_menu):
+            theme.soften_menu(menu)
 
-        # 도형 도구를 골랐을 때만 보이는 항목
-        self._shape_only = [self.fill_action]
-        self._sync_tool_widgets("rect")
+    def _image_items(self):
+        return (
+            ("왼쪽으로 돌리기", "Ctrl+Shift+L",
+             lambda: self._transform("left")),
+            ("오른쪽으로 돌리기", "Ctrl+Shift+R",
+             lambda: self._transform("right")),
+            ("좌우 뒤집기", None, lambda: self._transform("flip")),
+            ("위아래 뒤집기", None, lambda: self._transform("flipv")),
+            None,
+            ("크기 바꾸기…", None, self._ask_resize),
+            ("여백·테두리 두르기…", None, self._ask_frame),
+            None,
+            ("날짜 도장 찍기", None, lambda: self._stamp(date_only=True)),
+            ("워터마크 넣기…", None, lambda: self._stamp(date_only=False)),
+        )
 
-        # ---- 두 번째 줄: 동작
-        self.addToolBarBreak(Qt.TopToolBarArea)
-        actions = QToolBar("동작", self)
-        actions.setMovable(False)
-        actions.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.addToolBar(Qt.TopToolBarArea, actions)
-
-        self.undo_action = QAction("실행 취소", self)
-        self.undo_action.setShortcut(QKeySequence.Undo)
-        self.undo_action.triggered.connect(self.canvas.undo)
-        actions.addAction(self.undo_action)
-
-        self.redo_action = QAction("다시 실행", self)
-        self.redo_action.setShortcuts([QKeySequence.Redo,
-                                       QKeySequence("Ctrl+Y")])
-        self.redo_action.triggered.connect(self.canvas.redo)
-        actions.addAction(self.redo_action)
-
-        self.reset_action = QAction("편집 초기화", self)
-        self.reset_action.setToolTip("그린 것과 가린 것을 모두 지우고 원본으로")
-        self.reset_action.triggered.connect(self._reset_edits)
-        actions.addAction(self.reset_action)
-        actions.addSeparator()
-
-        def add(text, shortcut, slot, tip=""):
-            act = QAction(text, self)
-            if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
-            if tip:
-                act.setToolTip(tip)
-            act.triggered.connect(slot)
-            actions.addAction(act)
-            return act
-
-        save_action = add("저장", "Ctrl+S", self.save,
-                          "설정된 폴더에 저장합니다")
-        save_button = actions.widgetForAction(save_action)
-        if save_button is not None:
-            save_button.setObjectName("primary")      # 민트색 주요 버튼
-        add("다른 이름으로", "Ctrl+Shift+S", self.save_as, "위치를 골라 저장합니다")
-        add("복사", "Ctrl+C", self.copy_to_clipboard, "클립보드로 복사합니다")
-        add("핀 고정", "Ctrl+T", self.pin, "화면 위에 항상 띄워 둡니다")
-        add("글자 추출", "Ctrl+E", self.run_ocr, "이미지 속 글자를 텍스트로 뽑습니다")
-        add("인쇄", "Ctrl+P", self.print_image, "미리보기로 확인한 뒤 인쇄합니다")
-        actions.addSeparator()
-
-        add("확대", "Ctrl++", lambda: self._zoom_by(1.25))
-        add("축소", "Ctrl+-", lambda: self._zoom_by(0.8))
-        add("100%", "Ctrl+0", lambda: self._set_zoom(
-            1.0 / (self.devicePixelRatioF() or 1.0)))
-        add("창에 맞춤", "Ctrl+9", self.fit_to_window)
-        actions.addSeparator()
-
-        # ---- 고른 도형에만 쓰는 것들 (묶어서 메뉴로)
-        self._shape_actions = []
-        shape_menu = QMenu(self)
-
-        def shape_item(text, shortcut, slot, tip=""):
-            act = QAction(text, self)
-            if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
-                act.setShortcutContext(Qt.WindowShortcut)
-            if tip:
-                act.setToolTip(tip)
-            act.triggered.connect(slot)
-            shape_menu.addAction(act)
-            self.addAction(act)          # 메뉴를 열지 않아도 단축키가 듣게
-            self._shape_actions.append(act)
-            return act
-
-        shape_item("복제", "Ctrl+D", self._duplicate_shape,
-                   "고른 도형을 하나 더 만듭니다")
-        shape_item("맨 앞으로", "Ctrl+Shift+Up",
-                   lambda: self._order_shape(True))
-        shape_item("맨 뒤로", "Ctrl+Shift+Down",
-                   lambda: self._order_shape(False))
-        shape_button = QToolButton(self)
-        shape_button.setText("고른 도형 ▾")
-        shape_button.setToolTip(
-            "선택 도구(V)로 도형을 고른 뒤 쓸 수 있습니다.\n"
-            "모서리의 점을 끌면 크기가 바뀌고, 색·굵기는 위 줄에서 바꿉니다.")
-        shape_button.setMenu(shape_menu)
-        shape_button.setPopupMode(QToolButton.InstantPopup)
-        actions.addWidget(shape_button)
-
-        # ---- 이미지 자체를 다루는 것들
-        image_menu = QMenu(self)
-
-        def image_item(text, slot, shortcut=None, tip=""):
-            act = QAction(text, self)
-            if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
-            if tip:
-                act.setToolTip(tip)
-            act.triggered.connect(slot)
-            image_menu.addAction(act)
-            if shortcut:
-                self.addAction(act)
-            return act
-
-        image_item("왼쪽으로 90도 돌리기",
-                   lambda: self._transform("left"), "Ctrl+Shift+L")
-        image_item("오른쪽으로 90도 돌리기",
-                   lambda: self._transform("right"), "Ctrl+Shift+R")
-        image_menu.addSeparator()
-        image_item("좌우 뒤집기", lambda: self._transform("flip"))
-        image_item("위아래 뒤집기", lambda: self._transform("flipv"))
-        image_menu.addSeparator()
-        image_item("여백·테두리 두르기…", self._ask_frame,
-                   tip="흰 배경 캡처의 경계가 보이도록 얇은 선을 두릅니다")
-        image_item("이미지 크기 바꾸기…", self._ask_resize,
-                   tip="메일 첨부용으로 줄일 때 씁니다")
-        image_menu.addSeparator()
-        image_item("날짜 도장 찍기", lambda: self._stamp(date_only=True),
-                   tip="오른쪽 아래에 오늘 날짜를 넣습니다")
-        image_item("워터마크 넣기…", lambda: self._stamp(date_only=False))
-        image_menu.addSeparator()
-        image_item("개인정보 자동 가리기", self.auto_redact, "Ctrl+Shift+M",
-                   tip="이메일·전화번호·주민등록번호·카드번호를 찾아 모자이크합니다")
-        image_button = QToolButton(self)
-        image_button.setText("이미지 ▾")
-        image_button.setMenu(image_menu)
-        image_button.setPopupMode(QToolButton.InstantPopup)
-        actions.addWidget(image_button)
-
-        spacer = QWidget(self)
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        actions.addWidget(spacer)
-        add("닫기", "Ctrl+W", self.close)
-
-    def _build_crop_bar(self):
+    # 위쪽 줄 — 되돌리기 / 보기 크기 / 내보내기
+    def _build_header(self):
         bar = QWidget(self)
-        bar.setObjectName("cropbar")
+        bar.setObjectName("header")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setStyleSheet(
-            theme.css("QWidget#cropbar { background: @surface;"
-                      " border-top: 1px solid @line; }"))
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 7, 12, 7)
-        layout.setSpacing(8)
-        layout.addWidget(QLabel("남길 크기", bar))
-        self.crop_w = QSpinBox(bar)
-        self.crop_w.setRange(2, 40000)
-        self.crop_w.setSuffix(" px")
-        self.crop_h = QSpinBox(bar)
-        self.crop_h.setRange(2, 40000)
-        self.crop_h.setSuffix(" px")
-        self.crop_w.valueChanged.connect(self._crop_size_typed)
-        self.crop_h.valueChanged.connect(self._crop_size_typed)
-        layout.addWidget(self.crop_w)
-        layout.addWidget(QLabel("×", bar))
-        layout.addWidget(self.crop_h)
-        self.crop_pos = QLabel("", bar)
-        self.crop_pos.setStyleSheet(theme.css("color: @sub; border: none;"))
-        layout.addWidget(self.crop_pos)
-        layout.addStretch(1)
-        self.crop_note = QLabel("남길 부분을 드래그하세요", bar)
-        self.crop_note.setStyleSheet(theme.css("color: @hint; border: none;"))
-        layout.addWidget(self.crop_note)
-        apply_btn = QPushButton("적용", bar)
-        apply_btn.setDefault(True)
-        apply_btn.clicked.connect(self._apply_crop)
-        cancel_btn = QPushButton("취소", bar)
-        cancel_btn.clicked.connect(lambda: self._set_tool("select"))
-        layout.addWidget(apply_btn)
-        layout.addWidget(cancel_btn)
+        theme.style(bar, "QWidget#header { background: @bg;"
+                         " border-bottom: 1px solid @line; }")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(12, 9, 12, 10)
+        row.setSpacing(4)
+
+        def button(action, icon, text="", tone="plain"):
+            made = ui.IconButton(icon, text, tone, bar).bind(action)
+            row.addWidget(made)
+            return made
+
+        button(self.undo_action, "undo")
+        button(self.redo_action, "redo")
+        image = ui.IconButton("image", "이미지", "plain", bar, arrow=True)
+        image.setToolTip("돌리기·크기·여백·날짜 도장")
+        image.menu = self.image_menu
+        row.addWidget(image)
+        self.size_label = QLabel("", bar)
+        self.size_label.setToolTip("그림 크기 (픽셀)")
+        theme.style(self.size_label, "color: @hint; margin-left: 6px;")
+        row.addWidget(self.size_label)
+        row.addStretch(1)
+
+        button(self.zoom_out, "minus")
+        self.zoom_label = ui.IconButton("", "100%", "plain", bar)
+        self.zoom_label.bind(self.zoom_full)
+        self.zoom_label.setFixedWidth(62)
+        row.addWidget(self.zoom_label)
+        button(self.zoom_in, "plus")
+        button(self.zoom_fit, "fit")
+        row.addStretch(1)
+
+        button(self.pin_action, "pin", "핀")
+        button(self.ocr_action, "ocr", "글자 추출")
+        button(self.copy_action, "copy", "복사", "soft")
+        button(self.save_action, "save", "저장", "primary")
+        more = ui.IconButton("more", "", "plain", bar)
+        more.setToolTip("더 보기")
+        more.menu = self.more_menu
+        row.addWidget(more)
         return bar
 
+    # 아래쪽 — 고른 도구에 맞춰 바뀌는 막대
+    def _build_options(self):
+        pill = ui.Pill("card", 23, self, pad=(10, 4))
+        self._groups = []           # (보일 도구들, 위젯)
+
+        def group(kinds, *widgets, spacing=2):
+            holder = QWidget(pill)
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(spacing)
+            line = ui.Divider("card", holder)
+            row.addWidget(line)
+            for widget in widgets:
+                row.addWidget(widget)
+            pill.row.addWidget(holder)
+            self._groups.append((kinds, holder, line))
+            return holder
+
+        def label(text, width=0):
+            made = QLabel(text, pill)
+            theme.style(made, "color: @sub;")
+            if width:
+                made.setFixedWidth(width)
+                made.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            return made
+
+        def slider(low, high, value, slot):
+            made = QSlider(Qt.Horizontal, pill)
+            made.setRange(low, high)
+            made.setValue(value)
+            made.setFixedWidth(92)
+            made.setFocusPolicy(Qt.NoFocus)
+            made.valueChanged.connect(slot)
+            made.sliderReleased.connect(
+                lambda: setattr(self.canvas, "_merge", None))
+            return made
+
+        self.dots = [ui.ColorDot(color, name, pill) for color, name in PALETTE]
+        for dot in self.dots:
+            dot.clicked.connect(
+                lambda _=False, d=dot: self._apply_color(QColor(d.color)))
+        self.other_dot = ui.ColorDot(None, "다른 색 고르기", pill)
+        self.other_dot.clicked.connect(self._pick_color)
+        lines = ("rect", "ellipse", "arrow", "line", "pen", "highlight")
+        fonts = ("text", "number")
+        group(lines + fonts, *self.dots, self.other_dot)
+
+        self.width_value = label(str(self.canvas.pen_width), 20)
+        self.width_slider = slider(1, 40, self.canvas.pen_width,
+                                   self._set_width)
+        group(lines, label("굵기"), self.width_slider, self.width_value,
+              spacing=7)
+
+        self.font_value = label(str(self.canvas.font_size), 24)
+        self.font_slider = slider(8, 160, self.canvas.font_size,
+                                  self._set_font_size)
+        group(fonts, label("크기"), self.font_slider, self.font_value,
+              spacing=7)
+
+        self.fill_check = ui.IconButton("", "채우기", "soft", pill, height=28)
+        self.fill_check.setCheckable(True)
+        self.fill_check.setToolTip("안쪽을 반투명하게 채웁니다")
+        self.fill_check.toggled.connect(self._set_fill)
+        group(("rect", "ellipse"), self.fill_check)
+
+        self.style_buttons = {}
+        for key, text, default in (("bold", "굵게", True),
+                                   ("italic", "기울임", False),
+                                   ("underline", "밑줄", False)):
+            button = ui.IconButton("", text, "soft", pill, height=28)
+            button.setCheckable(True)
+            button.setChecked(default)
+            button.toggled.connect(
+                lambda on, k=key: self._set_text_style(k, on))
+            self.style_buttons[key] = button
+        group(("text",), *self.style_buttons.values(), spacing=4)
+
+        self.hint_label = label("")
+        self._hint_group = group(("select", "mosaic", "blur", "crop"),
+                                 self.hint_label)
+        self._hint_group.layout().setContentsMargins(6, 0, 6, 0)
+
+        levels = ui.Segments(["약하게", "보통", "강하게"], 1, pill)
+        levels.picked.connect(
+            lambda level: setattr(self.canvas, "mosaic_level", level))
+        redact = ui.IconButton("shield", "개인정보 자동으로 찾기", "soft",
+                               pill, size=17, height=30)
+        redact.bind(self.redact_action)
+        group(("mosaic", "blur"), levels, redact, spacing=8)
+
+        self.crop_w = QSpinBox(pill)
+        self.crop_h = QSpinBox(pill)
+        for spin in (self.crop_w, self.crop_h):
+            spin.setRange(2, 40000)
+            spin.setSuffix(" px")
+            spin.setFixedWidth(92)
+            spin.valueChanged.connect(self._crop_size_typed)
+        self.crop_ok = ui.IconButton("check", "자르기", "primary", pill,
+                                     size=17, height=32)
+        self.crop_ok.setToolTip("Enter")
+        self.crop_ok.clicked.connect(self._apply_crop)
+        cancel = ui.IconButton("", "취소", "plain", pill, height=32)
+        cancel.clicked.connect(lambda: self._set_tool("select"))
+        group(("crop",), self.crop_w, label("×"), self.crop_h, self.crop_ok,
+              cancel, spacing=6)
+
+        self._crop_group = (self._groups[-1][1], self._groups[-1][2])
+
+        # 고른 도형에만 쓰는 것들
+        buttons = [ui.IconButton(icon, "", tone, pill, size=18, height=30)
+                   .bind(action) for icon, action, tone in (
+                       ("copy", self.copy_shape, "plain"),
+                       ("front", self.to_front, "plain"),
+                       ("back", self.to_back, "plain"),
+                       ("trash", self.remove_shape, "danger"))]
+        self._shape_group = group(None, *buttons, spacing=0)
+        return pill
+
+    # 맨 아래 — 도구 막대
+    def _build_dock(self):
+        dock = ui.Pill("dock", 22, self, pad=(7, 6))
+        for key, label, _shortcut, _tip in TOOLS:
+            if key in TOOL_GAPS:
+                dock.separator()
+            dock.row.addWidget(ui.IconButton(
+                key, label, "dock", dock, below=True, size=21)
+                .bind(self._tool_actions[key]))
+        return dock
+
+    def _centered(self, widget, height):
+        holder = QWidget(self)
+        holder.setFixedHeight(height)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        row.addWidget(widget)
+        row.addStretch(1)
+        return holder
+
+    def _dock_row(self):
+        holder = QWidget(self)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(14, 0, 14, 8)
+        self.pos_label = QLabel("", holder)
+        self.pos_label.setToolTip("마우스가 가리키는 자리")
+        self.pos_label.setMinimumWidth(1)
+        theme.style(self.pos_label, "color: @hint; font-size: 11px;")
+        row.addWidget(self.pos_label, 1, Qt.AlignLeft | Qt.AlignBottom)
+        row.addWidget(self.dock)
+        row.addWidget(QWidget(holder), 1)
+        return holder
+
+    def _chrome_height(self):
+        """그림 말고 창에 필요한 높이."""
+        return (self.header.sizeHint().height() + 62
+                + self.dock.sizeHint().height() + 8 + 24)
+
+    # ------------------------------------------------------------- 알림
+    def say(self, text, actions=(), ms=2600):
+        """창 아래쪽에 둥근 알림을 띄운다."""
+        self.notice.say(text, actions, ms)
+
+    def _said_saved(self, path):
+        self.setWindowTitle("캡처 편집 — %s" % os.path.basename(path))
+
+        def show():
+            from quickview import _reveal
+            _reveal(path)
+        self.say("저장했습니다  ·  %s" % os.path.basename(path),
+                 [("폴더 열기", show)])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "notice"):
+            self.notice.place()
+
+    # ----------------------------------------------------------- 자르기
     def _crop_changed(self, rect):
-        active = rect is not None
-        self.crop_bar.setVisible(self.canvas.tool == "crop")
-        for widget in (self.crop_w, self.crop_h):
-            widget.setEnabled(active)
-        if not active:
-            self.crop_pos.setText("")
-            self.crop_note.setText("남길 부분을 드래그하세요")
+        if not hasattr(self, "crop_ok"):
             return
-        self.crop_note.setText("모서리를 끌어 조절하고 Enter 로 적용")
+        active = rect is not None
+        for widget in (self.crop_w, self.crop_h, self.crop_ok):
+            widget.setEnabled(active)
+        if self.canvas.tool == "crop":        # 고르고 나면 안내는 치운다
+            self._hint_group.setVisible(not active)
+            self._crop_group[1].setVisible(not active)
+        if not active:
+            return
         self._syncing_crop = True
         self.crop_w.setValue(max(2, int(round(rect.width()))))
         self.crop_h.setValue(max(2, int(round(rect.height()))))
-        self.crop_pos.setText("  (위치 %d, %d)"
-                              % (int(rect.left()), int(rect.top())))
         self._syncing_crop = False
 
     def _crop_size_typed(self):
@@ -1344,50 +1538,45 @@ class EditorWindow(QMainWindow):
 
     def _apply_crop(self):
         if self.canvas.apply_crop_now():
-            self.info_label.setText("잘랐습니다 — %d × %d"
-                                    % (self.canvas.base.width(),
-                                       self.canvas.base.height()))
+            self.say("%d × %d 로 잘랐습니다" % (self.canvas.base.width(),
+                                          self.canvas.base.height()),
+                     [("되돌리기", self.canvas.undo)])
             self._set_tool("select")
 
-    def _build_status(self):
-        status = QStatusBar(self)
-        self.setStatusBar(status)
-        self.info_label = QLabel(
-            "Space 를 누른 채 끌면 화면을 손으로 옮길 수 있습니다 "
-            "(Ctrl+휠 = 확대·축소)", self)
-        self.pos_label = QLabel("", self)
-        self.zoom_label = QLabel("", self)
-        status.addWidget(self.info_label, 1)
-        status.addPermanentWidget(self.pos_label)
-        status.addPermanentWidget(self.zoom_label)
-
     # ------------------------------------------------------------- 도구
-    def _sync_tool_widgets(self, key):
-        """고른 도구에 필요한 항목만 도구 모음에 보여 준다."""
-        for action in self._text_only:
-            action.setVisible(key == "text")
-        for action in self._font_only:
-            action.setVisible(key in ("text", "number"))
-        for action in self._level_only:
-            action.setVisible(key in ("mosaic", "blur"))
-        for action in self._shape_only:
-            action.setVisible(key in ("rect", "ellipse"))
+    def _sync_options(self):
+        """고른 도구나 도형에 필요한 것만 보여 준다."""
+        shape = self.canvas.selected_shape()
+        kind = shape.kind if shape is not None else self.canvas.tool
+        first = True
+        for kinds, holder, line in self._groups:
+            on = shape is not None if kinds is None else kind in kinds
+            holder.setVisible(on)
+            line.setVisible(on and not first)
+            first = first and not on
+        for action in self._shape_actions:
+            action.setEnabled(shape is not None)
+        self.hint_label.setText(HINTS.get(kind, ""))
+        if kind == "crop":
+            self._crop_changed(self.canvas.crop_rect)
 
     def _set_tool(self, key):
         self.canvas.set_tool(key)
-        self.crop_bar.setVisible(key == "crop")
-        self._sync_tool_widgets(key)
         action = self._tool_actions.get(key)
         if action is not None and not action.isChecked():
             action.setChecked(True)
-        hints = {
-            "crop": "남길 부분을 드래그하면 나머지가 잘립니다",
-            "mosaic": "가릴 부분을 드래그하세요",
-            "blur": "흐리게 할 부분을 드래그하세요",
-            "text": "글자를 넣을 자리를 클릭한 뒤 입력하고 Enter",
-            "select": "도형을 클릭해 옮기고, Delete 로 지웁니다",
-        }
-        self.info_label.setText(hints.get(key, ""))
+        self._show_color(self.canvas.color)
+        self._sync_options()
+
+    def _show_color(self, color):
+        """고른 색 동그라미에 표시를 한다."""
+        color = QColor(color)
+        known = False
+        for dot in self.dots:
+            same = dot.color.rgb() == color.rgb()
+            dot.setChecked(same)
+            known = known or same
+        self.other_dot.setChecked(not known)
 
     def _pick_color(self):
         color = QColorDialog.getColor(self.canvas.color, self, "색 선택")
@@ -1396,28 +1585,29 @@ class EditorWindow(QMainWindow):
 
     def _apply_color(self, color):
         self.canvas.color = QColor(color)
-        self.color_button.setIcon(_color_icon(color))
+        self._show_color(color)
+        self.canvas._style_text_box()
         CONFIG["pen_color"] = color.name()
         CONFIG.save()
         # 고른 도형이 있으면 그 도형 색도 함께 바꾼다
-        if self.canvas.restyle_selected(color=QColor(color)):
-            self.info_label.setText("고른 도형의 색을 바꿨습니다")
+        self.canvas.restyle_selected(color=QColor(color))
 
     def _set_width(self, value):
         self.canvas.pen_width = value
+        self.width_value.setText(str(value))
         CONFIG["pen_width"] = value
         if self._syncing:
             return
-        if self.canvas.restyle_selected(width=value):
-            self.info_label.setText("고른 도형의 굵기를 바꿨습니다")
+        self.canvas.restyle_selected(merge=True, width=value)
 
     def _set_font_size(self, value):
         self.canvas.font_size = value
+        self.font_value.setText(str(value))
+        self.canvas._style_text_box()
         CONFIG["font_size"] = value
         if self._syncing:
             return
-        if self.canvas.restyle_selected(font_size=value):
-            self.info_label.setText("고른 글자의 크기를 바꿨습니다")
+        self.canvas.restyle_selected(merge=True, font_size=value)
 
     def _set_fill(self, checked):
         self.canvas.fill_shape = checked
@@ -1427,6 +1617,7 @@ class EditorWindow(QMainWindow):
 
     def _set_text_style(self, key, on):
         setattr(self.canvas, "text_" + key, on)
+        self.canvas._style_text_box()
         if self._syncing:
             return
         self.canvas.restyle_selected(**{key: on})
@@ -1437,25 +1628,15 @@ class EditorWindow(QMainWindow):
         self._syncing = True
         try:
             if shape is not None:
-                self.width_spin.setValue(max(1, min(40, shape.width)))
-                self.font_spin.setValue(max(8, min(160, shape.font_size)))
+                self.width_slider.setValue(max(1, min(40, shape.width)))
+                self.font_slider.setValue(max(8, min(160, shape.font_size)))
                 self.fill_check.setChecked(bool(shape.fill))
                 for key, button in self.style_buttons.items():
                     button.setChecked(bool(getattr(shape, key, False)))
-                self.color_button.setIcon(_color_icon(shape.color))
+                self._show_color(shape.color)
         finally:
             self._syncing = False
-        self._sync_shape_actions(shape)
-
-    def _sync_shape_actions(self, shape):
-        has = shape is not None
-        for action in getattr(self, "_shape_actions", []):
-            action.setEnabled(has)
-        if has:
-            from shapes import KIND_LABELS
-            self.info_label.setText(
-                "%s 를 골랐습니다 — 모서리 점을 끌어 크기 조절, "
-                "방향키로 이동, Ctrl+D 복제" % KIND_LABELS.get(shape.kind, "도형"))
+        self._sync_options()
 
     # ------------------------------------------------- 이미지 변형 조작
     def _transform(self, mode):
@@ -1464,7 +1645,7 @@ class EditorWindow(QMainWindow):
                  "flip": "좌우로 뒤집었습니다",
                  "flipv": "위아래로 뒤집었습니다"}
         if self.canvas.transform_image(mode):
-            self.info_label.setText("%s (%d × %d)" % (
+            self.say("%s (%d × %d)" % (
                 names.get(mode, "바꿨습니다"),
                 self.canvas.base.width(), self.canvas.base.height()))
             self._refresh_actions()
@@ -1498,7 +1679,7 @@ class EditorWindow(QMainWindow):
         CONFIG["frame_line"] = line.value()
         CONFIG.save()
         if self.canvas.add_frame(margin.value(), line.value()):
-            self.info_label.setText("여백을 둘렀습니다 (%d × %d)" % (
+            self.say("여백을 둘렀습니다 (%d × %d)" % (
                 self.canvas.base.width(), self.canvas.base.height()))
             self._refresh_actions()
 
@@ -1555,7 +1736,7 @@ class EditorWindow(QMainWindow):
         if dialog.exec() != QDialog.Accepted:
             return
         if self.canvas.scale_image(width.value(), height.value()):
-            self.info_label.setText("크기를 바꿨습니다 (%d × %d)" % (
+            self.say("크기를 바꿨습니다 (%d × %d)" % (
                 self.canvas.base.width(), self.canvas.base.height()))
             self._refresh_actions()
 
@@ -1576,7 +1757,7 @@ class EditorWindow(QMainWindow):
             CONFIG.save()
             text = typed
         self.canvas.stamp_text(text)
-        self.info_label.setText("'%s' 를 오른쪽 아래에 넣었습니다" % text)
+        self.say("'%s' 를 오른쪽 아래에 넣었습니다" % text)
         self._refresh_actions()
 
     def auto_redact(self):
@@ -1590,7 +1771,7 @@ class EditorWindow(QMainWindow):
             QMessageBox.information(self, "개인정보 자동 가리기",
                                     "글자 인식을 시작하지 못했습니다.\n%s" % exc)
             return
-        self.info_label.setText("개인정보를 찾는 중입니다…")
+        self.say("개인정보를 찾는 중입니다…", ms=0)
         QApplication.setOverrideCursor(Qt.BusyCursor)
 
         def done(lines):
@@ -1601,7 +1782,7 @@ class EditorWindow(QMainWindow):
         def failed(message):
             self._redact_task = None
             QApplication.restoreOverrideCursor()
-            self.info_label.setText("")
+            self.notice.hide()
             QMessageBox.information(self, "개인정보 자동 가리기", message)
 
         task.finished.connect(done)
@@ -1616,21 +1797,17 @@ class EditorWindow(QMainWindow):
         found = [(kind, rect) for kind, rect in found
                  if rect.width() > 2 and rect.height() > 2]
         if not found:
-            self.info_label.setText("가릴 개인정보를 찾지 못했습니다")
-            QMessageBox.information(
-                self, "개인정보 자동 가리기",
-                "이메일·전화번호·주민등록번호·카드번호를 찾지 못했습니다.\n"
-                "글자가 작으면 인식이 안 될 수 있으니 모자이크 도구(M)로 "
-                "직접 가려 주세요.")
+            self.say("개인정보를 찾지 못했습니다. 모자이크로 직접 가려 주세요",
+                     [("모자이크", lambda: self._set_tool("mosaic"))], 5000)
             return
-        answer = QMessageBox.question(
-            self, "개인정보 자동 가리기",
-            "%d곳을 찾았습니다 (%s).\n모자이크로 가릴까요?\n\n"
-            "Ctrl+Z 로 되돌릴 수 있습니다." % (len(found), redact.summary(found)),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if answer != QMessageBox.Yes:
-            self.info_label.setText("")
-            return
+        self.say("개인정보 %d곳을 찾았습니다 (%s)"
+                 % (len(found), redact.summary(found)),
+                 [("모두 가리기", lambda: self._cover(found)), ("취소", None)],
+                 ms=0)
+
+    def _cover(self, found):
+        """찾아 둔 자리를 모자이크한다."""
+        import redact
         self.canvas.push_undo()
         image = self.canvas.base
         for _kind, rect in found:
@@ -1640,33 +1817,28 @@ class EditorWindow(QMainWindow):
         self.canvas.update()
         self.canvas.changed.emit()
         self._refresh_actions()
-        self.info_label.setText("%d곳을 가렸습니다 (%s)"
-                                % (len(found), redact.summary(found)))
+        self.say("%d곳을 가렸습니다 (%s)"
+                 % (len(found), redact.summary(found)),
+                 [("되돌리기", self.canvas.undo)])
 
     def _duplicate_shape(self):
         if not self.canvas.duplicate_selected():
-            self.info_label.setText("먼저 선택 도구(V)로 도형을 골라 주세요")
+            self.say("먼저 선택 도구(V)로 도형을 골라 주세요")
 
     def _order_shape(self, to_front):
         if self.canvas.reorder_selected(to_front):
-            self.info_label.setText(
+            self.say(
                 "맨 앞으로 보냈습니다" if to_front else "맨 뒤로 보냈습니다")
         else:
-            self.info_label.setText("순서를 바꿀 도형이 없습니다")
+            self.say("순서를 바꿀 도형이 없습니다")
 
     def _reset_edits(self):
         if not self.canvas.is_modified():
-            self.info_label.setText("되돌릴 편집 내용이 없습니다")
-            return
-        answer = QMessageBox.question(
-            self, "편집 초기화",
-            "그린 것과 가린 것을 모두 지우고 처음 캡처 상태로 되돌릴까요?\n"
-            "(Ctrl+Z 로 다시 되살릴 수 있습니다)",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes:
+            self.say("되돌릴 편집 내용이 없습니다")
             return
         if self.canvas.reset_edits():
-            self.info_label.setText("원본으로 되돌렸습니다")
+            self.say("처음 캡처한 상태로 되돌렸습니다",
+                     [("취소하기", self.canvas.undo)], 4000)
 
     # ------------------------------------------------------------- 확대
     def _zoom_by(self, factor):
@@ -1681,8 +1853,8 @@ class EditorWindow(QMainWindow):
         area = self.scroll.viewport().size()
         image = self.canvas.base
         if image.width() and image.height():
-            self._set_zoom(min(area.width() / image.width(),
-                               area.height() / image.height()))
+            self._set_zoom(min((area.width() - 32) / image.width(),
+                               (area.height() - 16) / image.height()))
 
     def wheelEvent(self, event):
         modifiers = event.modifiers()
@@ -1713,6 +1885,9 @@ class EditorWindow(QMainWindow):
             self.canvas.set_space_held(True)
             event.accept()
             return
+        if event.key() == Qt.Key_Escape and self.canvas.tool != "select":
+            self._set_tool("select")
+            return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event):
@@ -1730,6 +1905,7 @@ class EditorWindow(QMainWindow):
 
     # ------------------------------------------------------------- 동작
     def image(self) -> QImage:
+        self.canvas._commit_text_box()       # 입력 중이던 글자도 담는다
         return self.canvas.render_image()
 
     def save(self):
@@ -1737,8 +1913,7 @@ class EditorWindow(QMainWindow):
         if path:
             self.saved_path = path
             self._saved_clean = True
-            self.info_label.setText("저장했습니다 → %s" % path)
-            self.setWindowTitle("캡처 편집 — %s" % os.path.basename(path))
+            self._said_saved(path)
         else:
             QMessageBox.warning(self, "저장 실패",
                                 "파일을 저장하지 못했습니다.\n"
@@ -1756,14 +1931,14 @@ class EditorWindow(QMainWindow):
             saver.register(path, self.image())
             self.saved_path = path
             self._saved_clean = True
-            self.info_label.setText("저장했습니다 → %s" % path)
+            self._said_saved(path)
             return path
         QMessageBox.warning(self, "저장 실패", "파일을 저장하지 못했습니다.")
         return None
 
     def copy_to_clipboard(self):
         QGuiApplication.clipboard().setImage(self.image())
-        self.info_label.setText("클립보드에 복사했습니다")
+        self.say("클립보드에 복사했습니다")
 
     def pin(self):
         self.pinRequested.emit(self.image())
@@ -1820,17 +1995,20 @@ class EditorWindow(QMainWindow):
     def _refresh_actions(self):
         self.undo_action.setEnabled(self.canvas.can_undo())
         self.redo_action.setEnabled(self.canvas.can_redo())
-        self.zoom_label.setText(" %d%%  ·  %d × %d " % (
-            round(self.canvas.zoom * (self.devicePixelRatioF() or 1.0) * 100),
-            self.canvas.base.width(), self.canvas.base.height()))
+        self.zoom_label.setText("%d%%" % round(
+            self.canvas.zoom * (self.devicePixelRatioF() or 1.0) * 100))
+        self.size_label.setText("%d × %d" % (self.canvas.base.width(),
+                                             self.canvas.base.height()))
+        self.reset_action.setEnabled(self.canvas.is_modified())
         if self.canvas.is_modified():
             self._saved_clean = False
 
     def _show_position(self, text):
-        self.pos_label.setText(" " + text + " ")
+        self.pos_label.setText(text)
 
     # ------------------------------------------------------------- 종료
     def closeEvent(self, event):
+        self.canvas._commit_text_box()
         if self.canvas.is_modified() and not self._saved_clean:
             answer = QMessageBox.question(
                 self, "편집 내용",

@@ -12,9 +12,9 @@ import theme
 import winutil
 from config import CONFIG, HOTKEY_LABELS
 
-OK_STYLE = theme.css("color: @good;")
-WARN_STYLE = theme.css("color: @bad; font-weight: 600;")
-MOVED_STYLE = theme.css("color: @warn;")
+OK_STYLE = "color: @good;"
+WARN_STYLE = "color: @bad; font-weight: 600;"
+MOVED_STYLE = "color: @warn;"
 
 # 사용자가 바로 골라 볼 만한 여벌 조합
 SPARE_KEYS = ["Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3",
@@ -134,16 +134,16 @@ class HotkeyDoctor(QDialog):
                 button.setEnabled(True)
             elif kind == "ok":
                 state_label.setText("정상 — 잘 잡혀 있습니다")
-                state_label.setStyleSheet(OK_STYLE)
+                state_label.setStyleSheet(theme.css(OK_STYLE))
                 button.setEnabled(False)
             elif kind == "moved":
                 state_label.setText("겹쳐서 이 키로 바꿔 잡았습니다")
-                state_label.setStyleSheet(MOVED_STYLE)
+                state_label.setStyleSheet(theme.css(MOVED_STYLE))
                 button.setEnabled(True)
                 moved += 1
             elif kind == "blocked":
                 state_label.setText(winutil.hotkey_reason(code))
-                state_label.setStyleSheet(WARN_STYLE)
+                state_label.setStyleSheet(theme.css(WARN_STYLE))
                 button.setEnabled(True)
                 blocked += 1
             else:

@@ -56,10 +56,6 @@ class ProgressPanel(QWidget):
     manualShot = Signal()
     manualDone = Signal()
 
-    GOOD = theme.color("good")
-    BAD = theme.color("bad")
-    IDLE = theme.color("sub")
-
     def __init__(self, manual=False, avoid=None, parent=None):
         super().__init__(parent)
         self.manual = manual
@@ -83,10 +79,11 @@ class ProgressPanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         style = theme.css(
-                 "QPushButton { color: @text; background: @raised;"
-                 " border: 1px solid @line; border-radius: 8px;"
-                 " padding: 4px 10px; font-size: 12px; }"
-                 "QPushButton:hover { color: @accent; border-color: @accent; }")
+                 "QPushButton { color: @on_dock; background: @dock_hover;"
+                 " border: none; border-radius: 14px;"
+                 " padding: 5px 12px; font-size: 12px; min-height: 19px; }"
+                 "QPushButton:hover { color: @on_dock_on;"
+                 " background: @dock_on; }")
         self.done_btn = QPushButton("완료", holder)
         self.shot_btn = QPushButton("한 장 추가 (Space)", holder)
         self.cancel_btn = QPushButton("취소 (Esc)", holder)
@@ -174,11 +171,12 @@ class ProgressPanel(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
-        painter.setBrush(theme.color("bg", 238))
-        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        painter.setBrush(theme.color("dock", 246))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 22, 22)
 
         text_w = self.width() - PREVIEW_W - 44
-        color = {"good": self.GOOD, "bad": self.BAD}.get(self.state, self.IDLE)
+        color = theme.color({"good": "dock_good", "bad": "dock_bad"}.get(
+            self.state, "dock_sub"))
         painter.setPen(Qt.NoPen)
         painter.setBrush(color)
         painter.drawEllipse(18, 20, 10, 10)
@@ -187,7 +185,7 @@ class ProgressPanel(QWidget):
         title.setPointSize(11)
         title.setBold(True)
         painter.setFont(title)
-        painter.setPen(theme.color("text"))
+        painter.setPen(theme.color("on_dock"))
         head = ("직접 스크롤 캡처 · %d장" if self.manual
                 else "스크롤 캡처 · %d장") % self.count
         painter.drawText(QRect(36, 12, text_w - 20, 26),
@@ -196,7 +194,7 @@ class ProgressPanel(QWidget):
         small = QFont()
         small.setPointSize(9)
         painter.setFont(small)
-        painter.setPen(color if self.message else theme.color("sub"))
+        painter.setPen(color if self.message else theme.color("dock_sub"))
         if self.message:
             guide = self.message
         elif self.manual:

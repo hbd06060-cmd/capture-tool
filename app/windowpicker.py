@@ -77,7 +77,7 @@ class WindowPicker(QWidget):
 
         top = QHBoxLayout()
         self.count_label = QLabel("", self)
-        self.count_label.setStyleSheet(theme.css("color: @sub;"))
+        theme.style(self.count_label, "color: @sub;")
         top.addWidget(self.count_label, 1)
         refresh = QPushButton("새로 고침", self)
         refresh.clicked.connect(self.reload)
@@ -102,7 +102,7 @@ class WindowPicker(QWidget):
         hint = QLabel("창을 두 번 누르면 그 창만 통째로 캡처됩니다. "
                       "다른 창에 가려져 있어도 됩니다.  "
                       "('가려짐' 표시는 미리보기에만 해당합니다)", self)
-        hint.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
+        theme.style(hint, "color: @hint; font-size: 12px;")
         hint.setWordWrap(True)
         bottom.addWidget(hint, 1)
         self.capture_button = QPushButton("이 창 캡처", self)

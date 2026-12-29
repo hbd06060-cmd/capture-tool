@@ -58,7 +58,7 @@ class RecentGallery(QWidget):
 
         top = QHBoxLayout()
         self.count_label = QLabel("", self)
-        self.count_label.setStyleSheet(theme.css("color: @sub;"))
+        theme.style(self.count_label, "color: @sub;")
         top.addWidget(self.count_label, 1)
         refresh = QPushButton("새로 고침", self)
         refresh.clicked.connect(self.reload)
@@ -87,7 +87,7 @@ class RecentGallery(QWidget):
         self.hint = QLabel(
             "더블클릭하면 편집창이 열립니다  ·  오른쪽 클릭으로 복사·핀 고정·삭제  ·  "
             "'(임시)' 는 저장하지 않고 복사만 한 캡처입니다", self)
-        self.hint.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
+        theme.style(self.hint, "color: @hint; font-size: 12px;")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
 
@@ -143,7 +143,7 @@ class RecentGallery(QWidget):
         if item is None:
             return
         path = item.data(Qt.UserRole)
-        menu = QMenu(self)
+        menu = theme.soften_menu(QMenu(self))
         entries = [
             ("편집창에서 열기", lambda: self.openRequested.emit(path)),
             ("클립보드로 복사", lambda: self._copy(path)),
