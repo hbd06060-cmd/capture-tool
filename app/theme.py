@@ -9,13 +9,14 @@ import tempfile
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette, QPen
+from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QImage,
+                           QPainter, QPalette, QPen)
 from PySide6.QtWidgets import QWidget
 
 THEMES = {
-    # mobbin.com — 흰 바탕, 검은 알약 단추, 떠 있는 짙은 회색 막대
-    "mobbin": {
+    # 밝게 — 흰 바탕, 검은 알약 단추, 떠 있는 짙은 회색 막대
+    "light": {
         "bg": "#ffffff",           # 창 바탕
         "surface": "#ffffff",      # 카드·메뉴
         "raised": "#f0f0f0",       # 버튼·입력칸
@@ -46,8 +47,8 @@ THEMES = {
         "switch_dim": "#a6a6a6", "switch_off_dim": "#e6e6e6",
         "r_button": "15", "r_field": "10", "r_card": "20",
     },
-    # 치지직 앱 화면(wwit.design)에서 잰 색
-    "chzzk": {
+    # 어둡게 — 거의 검은 바탕에 초록 강조색
+    "dark": {
         "bg": "#131517", "surface": "#1c1e1f", "raised": "#2e3034",
         "hover": "#3b3e43", "line": "#2b2e32", "stage": "#0a0b0c",
         "text": "#e5e8f0", "sub": "#a9aeb8", "hint": "#868b95",
@@ -66,9 +67,13 @@ THEMES = {
         "r_button": "7", "r_field": "7", "r_card": "12",
     },
 }
-LABELS = {"mobbin": "Mobbin (밝게)", "chzzk": "치지직 (어둡게)"}
-DARK = {"chzzk"}
-DEFAULT = "mobbin"
+LABELS = {"light": "밝게 (회색)", "dark": "어둡게 (초록색)"}
+DARK = {"dark"}
+DEFAULT = "light"
+OLD_NAMES = {"mobbin": "light", "chzzk": "dark"}     # v1.13.0 의 이름
+
+FONT = "Noto Sans KR"
+FONT_SIZE = 10
 
 COLORS = dict(THEMES[DEFAULT])     # 지금 쓰는 색
 _name = DEFAULT
@@ -77,6 +82,12 @@ _styled = weakref.WeakKeyDictionary()   # 테마를 바꾸면 다시 칠할 것�
 
 def current():
     return _name
+
+
+def known(name):
+    """설정에 적힌 이름을 지금 쓰는 테마 이름으로."""
+    name = OLD_NAMES.get(name, name)
+    return name if name in THEMES else DEFAULT
 
 
 def style(widget, text):
@@ -130,6 +141,9 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
 }
 QLineEdit:disabled { color: @disabled; }
 
+QFrame#card { background: @surface; border: 1px solid @line;
+               border-radius: @r_cardpx; }
+
 QGroupBox {
     background: @surface; border: 1px solid @line; border-radius: @r_cardpx;
     margin-top: 24px; padding: 10px 8px 8px 8px; font-weight: 600;
@@ -143,8 +157,7 @@ QTabBar::tab {
     border-bottom: 2px solid transparent;
 }
 QTabBar::tab:hover { color: @text; }
-QTabBar::tab:selected { color: @accent; border-bottom-color: @accent;
-                        font-weight: 600; }
+QTabBar::tab:selected { color: @accent; border-bottom-color: @accent; }
 
 QListWidget {
     background: @surface; border: 1px solid @line; border-radius: @r_cardpx;
@@ -337,7 +350,7 @@ def _paint(app):
 def switch(app, name):
     """테마를 바꾼다. 열려 있는 창에도 바로 적용된다."""
     global _name
-    name = name if name in THEMES else DEFAULT
+    name = known(name)
     if name == _name:
         return
     _name = name
@@ -357,9 +370,25 @@ def switch(app, name):
         window.update()
 
 
+def _load_font(app):
+    """글꼴을 앱에 담아 둔 Noto Sans KR 로. 안 되면 원래 글꼴을 쓴다."""
+    try:
+        import fontdata
+        for data in fontdata.load():
+            if QFontDatabase.addApplicationFontFromData(QByteArray(data)) < 0:
+                return
+        font = QFont(FONT)
+        font.setPointSizeF(FONT_SIZE)
+        font.setHintingPreference(QFont.PreferNoHinting)
+        app.setFont(font)
+    except Exception:
+        pass
+
+
 def apply(app, name=DEFAULT):
     """프로그램을 켤 때 한 번 부른다."""
     app.setStyle("Fusion")
+    _load_font(app)
     switch(app, name)
     _paint(app)
     app.focusWindowChanged.connect(_title_bar)

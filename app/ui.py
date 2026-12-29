@@ -163,6 +163,7 @@ class IconButton(QAbstractButton):
         self.menu = None
         self._height = height
         self._action = None
+        self.look = ""                  # "bold"/"italic"/"underline" 글자 모양
         self.setText(text)
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
@@ -209,6 +210,11 @@ class IconButton(QAbstractButton):
             font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
         font.setWeight(QFont.DemiBold if self.tone in (
             "primary", "accept", "deny", "soft", "segment") else QFont.Normal)
+        if self.look:
+            font.setWeight(QFont.Bold if self.look == "bold"
+                           else QFont.Normal)
+            font.setItalic(self.look == "italic")
+            font.setUnderline(self.look == "underline")
         return font
 
     def sizeHint(self):
@@ -216,7 +222,7 @@ class IconButton(QAbstractButton):
         words = metrics.horizontalAdvance(self.text())
         if self.below:
             return QSize(max(50, words + 14), 52)
-        if not self.text():
+        if not self.text() or self.look:
             return QSize(self._height, self._height)
         width = words + 28 + (self.icon_px + 6 if self.icon_name else 0) \
             + (12 if self.arrow else 0)
@@ -265,14 +271,14 @@ class IconButton(QAbstractButton):
                       QRectF((box.width() - size) / 2,
                              (box.height() - size) / 2, size, size), color)
         else:
-            left = 14.0
+            left = 0.0 if self.look else 14.0
             if self.icon_name:
                 draw_icon(painter, self.icon_name,
                           QRectF(left - 1, (box.height() - size) / 2,
                                  size, size), color)
                 left += size + 5
             painter.setPen(color)
-            right = 14 + (12 if self.arrow else 0)
+            right = 2 if self.look else 14 + (12 if self.arrow else 0)
             painter.drawText(QRectF(left, 0, box.width() - left - right + 2,
                                     box.height()),
                              Qt.AlignCenter if not self.icon_name

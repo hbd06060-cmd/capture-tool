@@ -10,7 +10,7 @@ APP_NAME = "캡처도구"
 ORG_NAME = "CaptureTool"
 
 # 프로그램 버전 — 여기 한 곳만 고치면 트레이·도움말·진단에 모두 반영된다
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 
 
 DEFAULTS = {
@@ -32,7 +32,7 @@ DEFAULTS = {
     "region_history": [],                 # [[x, y, w, h], ...] 최신이 앞
     "region_history_limit": 10,
     # 편집 기본값
-    "theme": "mobbin",
+    "theme": "light",
     "pen_color": "#e53935",
     "pen_width": 4,
     "font_size": 24,
