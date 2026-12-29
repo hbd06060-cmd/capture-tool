@@ -641,21 +641,42 @@ def install(source: Path):
         raise UpdateError(
             "바꾸는 중 문제가 생겨 원래대로 되돌렸습니다.\n(%s)" % exc) from exc
 
-    # 실행기(캡처도구.exe)는 쓰는 중이라 잠겨 있을 수 있다. 되면 바꾸고,
-    # 안 되면 건너뛰고 알려 준다. 코드가 아니라 껍데기라 급하지 않다.
-    launcher = source / "캡처도구.exe"
-    if launcher.is_file():
-        destination = target_root / "캡처도구.exe"
-        try:
-            if destination.is_file():
-                keep = backup / "캡처도구.exe"
-                shutil.copy2(destination, keep)
-            shutil.copy2(launcher, destination)
-        except Exception:
-            skipped.append("캡처도구.exe")
+    # 실행기(캡처도구.exe)는 안 되면 건너뛰고 알려 준다. 코드가 아니라
+    # 껍데기라 급하지 않다.
+    if not _swap_launcher(source / "캡처도구.exe",
+                          target_root / "캡처도구.exe", backup):
+        skipped.append("캡처도구.exe")
 
     _forget_caches(target_root)
     return len(done), backup, skipped
+
+
+def _swap_launcher(fresh: Path, current: Path, backup: Path):
+    """실행기를 새 것으로 바꾼다. 바꿀 게 없거나 바꿨으면 True.
+
+    업데이트하는 동안 실행기는 늘 돌고 있어서 덮어쓸 수가 없다. 하지만
+    윈도우는 돌고 있는 파일도 옮기는 것은 되므로, 백업 폴더로 옮기고
+    빈자리에 새 것을 놓는다.
+    """
+    keep = backup / current.name
+    moved = False
+    try:
+        if not fresh.is_file():
+            return True
+        if current.is_file():
+            if current.read_bytes() == fresh.read_bytes():
+                return True
+            os.replace(current, keep)
+            moved = True
+        shutil.copy2(fresh, current)
+        return True
+    except Exception:
+        if moved:
+            try:                      # 실행기가 없으면 켤 수 없으니 꼭 되돌린다
+                os.replace(keep, current)
+            except Exception:
+                pass
+        return False
 
 
 def _rollback(target_root: Path, backup: Path, done):

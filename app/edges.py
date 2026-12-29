@@ -7,38 +7,52 @@
 
 창 구조를 읽지 않고 화면에 보이는 그림만 보기 때문에
 크롬이든 전자문서든 프로그램 종류를 가리지 않는다.
+
+상자 찾는 법: 마우스 자리에서 시작해 무늬가 있는 줄을 한 줄씩 먹으며
+넓힌다. 사방이 빈 바탕이 되면 물체 하나를 다 담은 것이다. 거기서 더
+넓힐 때는 가장 가까운 이웃부터 더하고, 칸막이(색이 바뀌는 선)는 사방이
+모두 막힐 때까지 넘지 않는다. 줄은 늘 처음부터 끝까지 전부 본다. 그래서
+사진 속 윤곽에 걸리거나 서로 다른 물체의 변이 한 상자로 엮이지 않는다.
 """
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPainter, QTransform
 
 DIFF = 16            # 경계로 볼 밝기 차이
 AGREE = 0.72         # 이 비율 이상의 표본에서 경계가 보여야 진짜 경계선
 SAMPLES = 9          # 한 번 판정할 때 훑어볼 줄 수
-TIGHT_SPREAD = 5     # 작은 버튼·아이콘을 찾을 때
-WIDE_SPREAD = 26     # 넓은 패널을 찾을 때
-SPREAD = WIDE_SPREAD
-MAX_WALK = 1200      # 경계선을 찾아 나아갈 최대 거리
-MIN_BOX = 14         # 이보다 작은 상자는 무시
+SPREAD = 26          # 표본을 흩뿌리는 너비
 SNAP_RANGE = 9       # 흡착이 걸리는 거리
-REFINE_PASSES = 3    # 찾은 상자를 다시 다듬는 횟수
 
-# ------------------------------------------------- 빈 색 덩어리 걸러내기
-# 사진 속 흰 여백이나 페이지의 빈 공간처럼 '넓은데 안이 텅 빈' 상자는
-# 사람이 잡고 싶어 하는 대상이 아니다. 이런 상자는 한 겹 바깥의
-# 경계선까지 넓혀서, 내용이 들어 있는 진짜 덩어리를 잡는다.
-FLAT_TOLERANCE = 7       # 이 정도 밝기 차이는 '같은 색'으로 본다
-FLAT_RATIO = 0.96        # 안쪽이 이 비율 이상 한 색이면 텅 빈 것
-FLAT_MIN_W = 240         # 이보다 커야 '넓은' 상자로 친다
-FLAT_MIN_H = 150
-FLAT_GRID = 11           # 안쪽을 훑어볼 격자 (11x11 = 121곳)
-GROW_PASSES = 3          # 텅 빈 상자를 넓혀 볼 횟수
-HUGE_RATIO = 0.92        # 모니터의 이만큼을 넘으면 그냥 바탕화면이다
+# ---------------------------------------------------------- 상자 찾기
+STEP = 5             # 밝기가 이만큼 다르면 '색이 바뀌었다'
+MIN_SIDE = 20        # 이보다 작은 상자는 무시
+WALL = 0.9           # 칸막이: 변에서 색이 바뀌는 최소 비율
+WALL_HOLE = 6        # 칸막이가 이만큼 이어서 끊기면 칸막이가 아니다
+CORNER = 14          # 둥근 모서리로 봐 줄 최대 길이
+CORNER_MATCH = 10    # 모서리에서 만나는 두 바탕은 이만큼 안에서 같아야 한다
+FILLED = 0.6         # 물체: 상자 안이 이만큼은 바탕과 달라야 한다
+FRAMED = 0.9         # 또는 네 변이 이만큼은 테두리여야 한다
+TEXT_GAP = 11        # 글자끼리 이만큼 안에 있으면 한 덩어리
+CARD_GAP = 26        # 사진과 설명이 이만큼 안에 있으면 한 묶음
+SCROLLBAR = 22       # 스크롤 막대의 최대 폭
+BLOCK_GAP = 6        # 창을 덩어리로 가를 때 빈 줄의 최소 폭
+CLIMB = 90           # 바깥으로 넓혀 볼 횟수
+MAX_STEPS = 6        # 휠로 고를 수 있는 상자 수
+UNEVEN = 5           # 바탕 밝기가 이만큼 들쭉날쭉하면 사진 위다
+PLAIN = 0.7          # 세 가지 색이 이만큼을 넘으면 사진이 아니라 판이다
+FRAME = 3            # 테두리 두께로 봐 줄 최대 길이
+SPECK = 0.3          # 사진의 이만큼도 안 되는 상자는 사진 속 무늬로 본다
+BIG_SHARE = 0.4      # 창의 이만큼을 넘는 상자는 '배경 판' 으로 본다
+HUGE_RATIO = 0.92    # 창의 이만큼을 넘으면 창과 다를 바 없다
+_NEAR = [bytes(range(max(0, v - STEP), min(255, v + STEP) + 1))
+         for v in range(256)]          # 'v 와 같은 색' 으로 볼 밝기들
+_MARK = bytes(1 if value >= STEP else 0 for value in range(256))
 
 
 class _Plane:
     """모니터 한 대의 흑백 화면 자료."""
 
-    __slots__ = ("geo", "data", "bpl", "w", "h")
+    __slots__ = ("geo", "data", "bpl", "w", "h", "color", "maps")
 
     def __init__(self, geo, image: QImage):
         self.geo = geo
@@ -46,6 +60,8 @@ class _Plane:
         if gray.width() != geo.width() or gray.height() != geo.height():
             gray = gray.scaled(max(1, geo.width()), max(1, geo.height()),
                                Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self.color = gray
+        self.maps = None
         gray = gray.convertToFormat(QImage.Format_Grayscale8)
         self.w = gray.width()
         self.h = gray.height()
@@ -57,6 +73,681 @@ class _Plane:
 
     def at(self, x, y):
         return self.data[y * self.bpl + x]
+
+
+class _Maps:
+    """한 줄을 통째로 물어볼 수 있게 정리해 둔 화면 자료.
+
+    점을 하나하나 보면 너무 느려서 한 줄씩 잘라 bytes 의 기능으로 센다.
+    세로줄도 한 번에 자를 수 있게 90도 돌린 것을 하나씩 더 둔다.
+    좌표는 모니터 왼쪽 위가 (0, 0) 이고, 상자는 (왼쪽, 위, 오른쪽, 아래)
+    로 네 끝 점을 모두 포함한다. 변 번호도 이 순서(0~3)다.
+    """
+
+    def __init__(self, plane):
+        self.w, self.h = plane.w, plane.h
+        self.data, self.bpl = plane.data, plane.bpl
+        color = plane.color.convertToFormat(QImage.Format_RGB32)
+        turn = QTransform().rotate(90)
+        gray = color.convertToFormat(QImage.Format_Grayscale8)
+        self.data_v, self.bpl_v = _raw(gray.transformed(turn))
+        across = self._difference(color, 1, 0)
+        down = self._difference(color, 0, 1)
+        self.known = {}        # 한 번 찾아 둔 빈 줄 묶음
+        # [가로줄용, 세로줄용]
+        self.along = [self._marks(across), self._marks(down.transformed(turn))]
+        self.over = [self._marks(down), self._marks(across.transformed(turn))]
+
+    @staticmethod
+    def _difference(color, dx, dy):
+        """왼쪽(또는 위) 점과의 색 차이."""
+        out = QImage(color)
+        painter = QPainter(out)
+        painter.setCompositionMode(QPainter.CompositionMode_Difference)
+        painter.drawImage(dx, dy, color)
+        painter.end()
+        return out.convertToFormat(QImage.Format_Grayscale8)
+
+    @staticmethod
+    def _marks(image):
+        data, bpl = _raw(image)
+        return data.translate(_MARK), bpl
+
+    # ------------------------------------------------------ 한 줄 묻기
+    def _line(self, upright, at, low, high):
+        """한 줄의 밝기들. upright 면 세로줄 (아래에서 위로)."""
+        if upright:
+            base = at * self.bpl_v + self.h - 1
+            return self.data_v[base - high:base - low + 1]
+        base = at * self.bpl
+        return self.data[base + low:base + high + 1]
+
+    def _ground(self, upright, at, low, high):
+        """줄 전체가 한 바탕이면 그 밝기, 무늬가 있으면 None.
+
+        그림 압축이나 화면 배율 때문에 테두리 옆이 살짝 번지는 일이 있어
+        한두 점 튀는 것은 봐 준다.
+        """
+        line = self._line(upright, at, low, high)
+        size = len(line)
+        value = sorted((line[size // 4], line[size // 2],
+                        line[size * 3 // 4]))[1]
+        if len(line.translate(None, _NEAR[value])) <= min(2, size * 0.015):
+            return value
+        # 은은하게 번지는 바탕은 이웃한 점끼리만 비슷하면 된다
+        marks, bpl = self.along[upright]
+        if upright:
+            base = at * bpl + self.h - 1
+            busy = marks.find(1, base - high, base - low)
+        else:
+            base = at * bpl
+            busy = marks.find(1, base + low + 1, base + high + 1)
+        return value if busy < 0 else None
+
+    def _is_wall(self, upright, at, low, high):
+        """at-1 과 at 사이가 끝에서 끝까지 이어진 칸막이인지."""
+        if high - low < MIN_SIDE:
+            return False
+        trim = min(CORNER, (high - low) // 5)            # 둥근 모서리
+        low, high = low + trim, high - trim
+        marks, bpl = self.over[upright]
+        if upright:
+            base = at * bpl + self.h - 1
+            start, stop = base - high, base - low + 1
+        else:
+            start, stop = at * bpl + low, at * bpl + high + 1
+        return marks.count(1, start, stop) >= WALL * (stop - start) and \
+            marks.find(bytes(WALL_HOLE), start, stop) < 0
+
+    def _blocked(self, side, inner, low, high):
+        """빈 바탕(inner 줄)에서 이 변 쪽으로 나가려는데 칸막이가 있는지."""
+        upright = side in (0, 2)
+        if not self._is_wall(upright, inner if side < 2 else inner + 1,
+                             low, high):
+            return False
+        trim = min(CORNER, (high - low) // 5)
+        return self._ground(upright, inner, low + trim, high - trim) is not None
+
+    def _value(self, x, y):
+        return self.data[y * self.bpl + x]
+
+    # ------------------------------------------------------ 넓히기
+    def _absorb(self, box, limit):
+        """사방이 빈 바탕이 될 때까지 무늬 있는 줄을 먹는다."""
+        box = list(box)
+        good, side = 0, 0
+        while good < 4:
+            step = -1 if side < 2 else 1
+            upright = side in (0, 2)
+            low, high = (box[1], box[3]) if upright else (box[0], box[2])
+            moved = False
+            while box[side] != limit[side]:
+                outer = box[side] + step
+                if self._ground(upright, outer, low, high) is not None:
+                    break
+                if self._blocked(side, box[side], low, high):
+                    break                    # 바탕 → 칸막이: 여기까지가 이 칸
+                box[side] = outer
+                moved = True
+            good = 1 if moved else good + 1
+            side = (side + 1) % 4
+        return tuple(box)
+
+    def _grow(self, box, limit, sides=(0, 1, 2, 3)):
+        """가장 가까운 이웃까지 넓힌다. (새 상자, 거리)
+
+        이웃이 하나도 없이 사방이 칸막이로 막혔으면 거리는 0 이고,
+        새 상자는 그 칸이다.
+        """
+        box = list(box)
+        open_sides = [side for side in sides if box[side] != limit[side]]
+        spans = [(side in (0, 2),) + ((box[1], box[3]) if side in (0, 2)
+                                      else (box[0], box[2]))
+                 for side in range(4)]
+        last = [self._ground(spans[side][0], box[side], *spans[side][1:])
+                for side in range(4)]
+        ends = list(box)
+        away = 0
+        while open_sides:
+            away += 1
+            for side in list(open_sides):
+                step = -1 if side < 2 else 1
+                upright, low, high = spans[side]
+                at = box[side] + step * away
+                ground = self._ground(upright, at, low, high)
+                if ground is None:
+                    if self._blocked(side, at - step, low, high):
+                        open_sides.remove(side)
+                        continue
+                    grown = list(box)
+                    grown[side] = at
+                    return tuple(grown), away
+                if last[side] is not None and \
+                        abs(ground - last[side]) >= STEP:
+                    open_sides.remove(side)
+                    continue
+                last[side] = ground
+                ends[side] = at
+                if at == limit[side]:
+                    open_sides.remove(side)
+        return tuple(ends), 0
+
+    # ------------------------------------------------------ 상자 판정
+    def _alone(self, box, limit):
+        """빈 바탕에 둘러싸인 '한 덩어리' 인지."""
+        l, t, r, b = box
+        if min(r - l, b - t) < MIN_SIDE - 1:
+            return False
+        grounds = []
+        for side in range(4):
+            if box[side] == limit[side]:
+                grounds.append(None)
+                continue
+            upright = side in (0, 2)
+            low, high = (t, b) if upright else (l, r)
+            ground = self._ground(upright, box[side] + (-1 if side < 2 else 1),
+                                  low, high)
+            if ground is None:
+                return False
+            grounds.append(ground)
+        real = [ground for ground in grounds if ground is not None]
+        if len(real) < 2 or not self._matched(box, grounds):
+            return False
+        return self._one_piece(box, real) and self._has_body(box, grounds)
+
+    def _matched(self, box, grounds):
+        """네 변이 같은 바탕 위에 있는지."""
+        return not self._mismatched(box, grounds)
+
+    def _mismatched(self, box, grounds):
+        """모서리에서 만나는 바탕이 서로 다른 변들.
+
+        있으면 어떤 변은 물체 끝에 닿았고 어떤 변은 아직 물체 안에 있는 것이다.
+        """
+        l, t, r, b = box
+        odd = set()
+        for across, x, far in ((0, l, l - 1), (2, r, r + 1)):
+            for updown, y, beyond in ((1, t, t - 1), (3, b, b + 1)):
+                if grounds[across] is not None and \
+                        grounds[updown] is not None and \
+                        abs(self._value(x, beyond) -
+                            self._value(far, y)) > CORNER_MATCH:
+                    odd.update((across, updown))
+        return odd
+
+    def _outside(self, box, limit):
+        """네 변 바로 바깥의 바탕 밝기 (화면 끝·무늬면 None)."""
+        l, t, r, b = box
+        return [None if box[side] == limit[side] else
+                self._ground(side in (0, 2),
+                             box[side] + (-1 if side < 2 else 1),
+                             *((t, b) if side in (0, 2) else (l, r)))
+                for side in range(4)]
+
+    def _gaps(self, box, limit):
+        """끝까지 이어진 칸막이가 아닌 변들. 하나도 없으면 온전한 '칸' 이다."""
+        l, t, r, b = box
+        gaps = []
+        for side in range(4):
+            if box[side] == limit[side]:
+                continue
+            upright = side in (0, 2)
+            low, high = (t, b) if upright else (l, r)
+            seam = box[side] if side < 2 else box[side] + 1
+            if not self._is_wall(upright, seam, low, high):
+                gaps.append(side)
+        return gaps
+
+    def _one_piece(self, box, grounds):
+        """바깥 바탕이 상자를 가로지르지 않는지. 가로지르면 여럿이다."""
+        l, t, r, b = box
+        low, high = min(grounds), max(grounds)
+
+        def leaks(x, y, far_x, far_y):
+            """이 자리에서 안쪽과 바깥쪽이 같은 색으로 이어지는지."""
+            value = self._value(x, y)
+            if 0 <= far_x < self.w and 0 <= far_y < self.h:
+                return abs(value - self._value(far_x, far_y)) < STEP
+            return low - CORNER_MATCH * 2 < value < high + CORNER_MATCH * 2
+
+        def crossed(upright, at, first, last, value):
+            ground = self._ground(upright, at, first, last)
+            return ground is not None and abs(ground - value) <= CORNER_MATCH
+
+        # 가장자리 몇 줄은 테두리가 번진 것일 수 있어 보지 않는다
+        for y in range(t + 4, b - 3):
+            if leaks(l, y, l - 1, y) and leaks(r, y, r + 1, y) and \
+                    crossed(False, y, l, r, self._value(l, y)):
+                return False
+        for x in range(l + 4, r - 3):
+            if leaks(x, t, x, t - 1) and leaks(x, b, x, b + 1) and \
+                    crossed(True, x, t, b, self._value(x, t)):
+                return False
+        return True
+
+    def _framed(self, box, limit):
+        """어떤 변은 얇은 테두리를 넘었고 어떤 변은 못 넘었으면 마저 넘긴다."""
+        grounds = self._outside(box, limit)
+        late = [side for side in range(4)
+                if grounds[side] is None and box[side] != limit[side]]
+        if not late or len(late) == 4:
+            return None
+        out = list(box)
+        for side in late:
+            out[side] += -FRAME if side < 2 else FRAME
+            if (limit[side] - out[side]) * (-1 if side < 2 else 1) < 0:
+                return None
+        for side in late:                    # 넘긴 뒤 빈 줄은 도로 걷어 낸다
+            upright = side in (0, 2)
+            step = 1 if side < 2 else -1
+            while out[side] != box[side] and self._ground(
+                    upright, out[side],
+                    *((out[1], out[3]) if upright else (out[0], out[2]))) \
+                    is not None:
+                out[side] += step
+        out = tuple(out)
+        return out if out != box and self._alone(out, limit) else None
+
+    def _piece(self, box, x, y, limit):
+        """box 를 가로지르는 빈 줄을 따라 잘라, (x, y) 가 든 조각을 준다."""
+        whole = box
+        for _ in range(4):
+            before = box
+            for upright in (False, True):
+                near, far = (0, 2) if upright else (1, 3)     # 자를 변
+                low, high = (box[1], box[3]) if upright else (box[0], box[2])
+                spot = x if upright else y
+                cut = list(box)
+                for side, step in ((near, -1), (far, 1)):
+                    at = spot
+                    while (box[side] - at) * step >= 0:
+                        if self._passes(upright, at, low, high):
+                            cut[side] = at - step
+                            break
+                        at += step
+                if cut[near] >= cut[far]:
+                    return None              # 마우스가 빈 줄 위에 있다
+                box = tuple(cut)
+            if box == before:
+                break
+        return box if box != whole else None
+
+    def _passes(self, upright, at, low, high):
+        """이 줄이 바깥 바탕에서 바탕으로 그대로 지나가는 빈 줄인지."""
+        ends = [(at, low), (at, high)] if upright else [(low, at), (high, at)]
+        outs = [(at, low - 1), (at, high + 1)] if upright else \
+            [(low - 1, at), (high + 1, at)]
+        first, last = (self._value(*end) for end in ends)
+        if abs(first - last) > CORNER_MATCH:
+            return False
+        for value, (ox, oy) in zip((first, last), outs):
+            if 0 <= ox < self.w and 0 <= oy < self.h and \
+                    abs(value - self._value(ox, oy)) >= STEP:
+                return False
+        ground = self._ground(upright, at, low, high)
+        return ground is not None and abs(ground - first) <= CORNER_MATCH
+
+    def _has_body(self, box, grounds):
+        """속이 찼거나 테두리가 있는지. 글자 한 자 같은 것을 걸러 낸다."""
+        l, t, r, b = box
+        ground = next(value for value in grounds if value is not None)
+        near = _NEAR[ground]
+        rows = range(t, b + 1, max(1, (b - t) // 24))
+        width = r - l + 1
+        body = sum(len(self._line(False, y, l, r).translate(None, near))
+                   for y in rows)
+        if body >= FILLED * width * len(rows):
+            return True
+        # 테두리만 있는 것 (알약 모양 버튼도). 둥근 모서리 몫은 빼고 본다
+        trim = min(r - l, b - t) // 2
+        drawn = 0
+        for side in range(4):
+            upright = side in (0, 2)
+            low, high = (t, b) if upright else (l, r)
+            if grounds[side] is None or high - low - trim * 2 < 5:
+                continue
+            line = self._line(upright, box[side], low + trim, high - trim)
+            if len(line.translate(None, _NEAR[grounds[side]])) < \
+                    FRAMED * len(line):
+                return False
+            drawn += 1
+        return drawn > 0
+
+    def _plainness(self, box):
+        """가장 흔한 세 밝기가 차지하는 비율. 사진은 낮고 판은 높다."""
+        l, t, r, b = box
+        counts = {}
+        total = 0
+        for y in range(t + 2, b - 1, max(1, (b - t) // 14)):
+            for value in self._line(False, y, l, r)[2:-2:max(1, (r - l) // 20)]:
+                counts[value] = counts.get(value, 0) + 1
+                total += 1
+        if not total:
+            return 1.0
+        share = 0
+        for _ in range(3):                   # 화면 부품은 몇 가지 색뿐이다
+            if not counts:
+                break
+            top = max(counts, key=counts.get)
+            share += sum(counts.pop(top + near, 0) for near in range(-2, 3))
+        return share / float(total)
+
+    # ------------------------------------------------------ 묶음
+    def _card(self, box, limit):
+        """사진과 그 옆(또는 아래)의 설명을 한 묶음으로."""
+        best = None
+        for sides, fixed in (((0, 2), (1, 3)), ((1, 3), (0, 2))):
+            wide = list(box)
+            states = []                      # 조각을 하나 더할 때마다의 모습
+            turn, good = 0, 0
+            while good < 2:
+                side = sides[turn % 2]
+                step = -1 if side < 2 else 1
+                upright = side in (0, 2)
+                low, high = (box[1], box[3]) if upright else (box[0], box[2])
+                good += 1
+                for away in range(1, CARD_GAP + 1):
+                    at = wide[side] + step * away
+                    if at < 0 or (limit[side] - at) * step < 0:
+                        break
+                    if self._ground(upright, at, low, high) is None:
+                        if away > 2 and tuple(wide) != box:
+                            states.append(tuple(wide))
+                        wide[side] = at
+                        good = 0
+                        break
+                turn += 1
+            states.append(tuple(wide))
+            for wide in reversed(states[-12:]):      # 가장 넓은 것부터
+                if wide == box or any(self._is_picture(part)
+                                      for part in _rest(box, wide)):
+                    continue                 # 설명이 아니라 옆 사진이다
+                if self._absorb(wide, limit) != wide or \
+                        not self._matched(wide, self._outside(wide, limit)):
+                    continue                 # 옆 묶음과 겹치거나 판을 넘었다
+                if best is None or _size(wide) < _size(best):
+                    best = wide
+                break
+        return best
+
+    def _blocks(self, x, y, limit):
+        """창을 큰 빈 줄부터 갈라 내려가며 마우스가 든 덩어리를 모은다.
+
+        '오른쪽 추천 목록' 처럼 테두리는 없지만 눈에는 한 덩어리인 것들이다.
+        """
+        found = []
+        box = limit
+        for _ in range(MAX_STEPS):
+            rows, cols = self._runs(False, box), self._runs(True, box)
+            widest = max((end - start + 1 for start, end in rows + cols),
+                         default=0)
+            if widest < BLOCK_GAP:
+                break
+            by_col = any(end - start + 1 == widest for start, end in cols)
+            near, far = (0, 2) if by_col else (1, 3)
+            spot = x if by_col else y
+            cut = list(box)
+            for start, end in cols if by_col else rows:
+                if end - start + 1 < max(BLOCK_GAP, widest * 0.6):
+                    continue
+                if start <= spot <= end:
+                    return found
+                if end < spot:
+                    cut[near] = max(cut[near], end + 1)
+                else:
+                    cut[far] = min(cut[far], start - 1)
+            box = tuple(cut)
+            trimmed = self._trim(box)
+            if trimmed is None or not _holds(trimmed, x, y):
+                break
+            box = trimmed
+            if self._matched(box, self._outside(box, limit)):
+                found.append(box)            # 아니면 어떤 판의 토막이다
+        return found
+
+    def _without_scrollbar(self, limit):
+        """오른쪽 끝 스크롤 막대를 뺀 범위. 막대가 빈 줄을 다 끊어 놓는다."""
+        key = ("bar", limit)
+        if key not in self.known:
+            marks, bpl = self.along[True]
+            edge = limit[2]
+            most = max(12, (limit[3] - limit[1]) // 20)
+            for x in range(limit[2], max(limit[0], limit[2] - SCROLLBAR), -1):
+                base = x * bpl + self.h - 1
+                if marks.count(1, base - limit[3], base - limit[1] + 1) > most:
+                    break                    # 내용이 시작됐다
+                if self._ground(True, x, limit[1], limit[3]) is None:
+                    edge = x - 1
+            self.known[key] = (limit[0], limit[1], edge, limit[3])
+        return self.known[key]
+
+    def _runs(self, upright, box):
+        """box 를 가로지르는 빈 줄 묶음들 [(처음, 끝)] (양 끝 여백 제외)."""
+        key = (upright, box)
+        if key in self.known:
+            return self.known[key]
+        low, high = (box[1], box[3]) if upright else (box[0], box[2])
+        first, last = (box[0], box[2]) if upright else (box[1], box[3])
+        runs, start = [], None
+        for at in range(first, last + 1):
+            if self._ground(upright, at, low, high) is not None:
+                if start is None:
+                    start = at
+            elif start is not None:
+                runs.append((start, at - 1))
+                start = None
+        if start is not None:
+            runs.append((start, last))
+        if len(self.known) > 400:
+            self.known.clear()
+        self.known[key] = runs
+        return runs
+
+    # ------------------------------------------------------ 모두 모으기
+    def boxes(self, x, y, limit):
+        """(x, y) 를 감싸는 상자들을 작은 것부터. (목록, 기본 번호)"""
+        inner = self._without_scrollbar(limit)
+        if x <= inner[2]:
+            limit = inner
+        whole = _size(limit)
+        found = []             # 물체와 칸
+        cell = None            # 마지막으로 찾은 칸 (테두리 안쪽)
+        near = True            # 아직 마우스 곁의 글자를 모으는 중인지
+        text = None            # 글자 덩어리 (아직 물체가 아닌 것)
+        box = self._absorb((x, y, x, y), limit)
+        floor = self._value(x, y)     # 마우스가 놓인 바탕의 밝기
+        for _ in range(CLIMB):
+            if _size(box) >= whole * HUGE_RATIO or len(found) >= MAX_STEPS:
+                break
+            box = self._framed(box, limit) or box
+            if self._alone(box, limit):
+                if found and found[-1] == cell and _alike(cell, box):
+                    found.pop()              # 테두리 안쪽보다 테두리까지가 낫다
+                _add(found, box)
+            elif not found:
+                # 이웃까지 한꺼번에 담겼으면 마우스가 있는 조각만 떼어 낸다
+                piece = self._piece(box, x, y, limit)
+                if piece is not None and self._alone(piece, limit):
+                    _add(found, piece)
+            grounds = self._outside(box, limit)
+            odd = self._mismatched(box, grounds)
+            if odd:
+                # 아직 물체 안에 있는 변(바탕이 처음과 같은 쪽)부터 넓힌다
+                moved = None
+                for side in sorted(odd, key=lambda s: abs(grounds[s] - floor)):
+                    bigger, away = self._grow(box, limit, (side,))
+                    if away:                 # 0 이면 그쪽엔 아무것도 없다
+                        moved = self._absorb(bigger, limit)
+                        break
+                if moved is not None:
+                    box = moved
+                    continue
+            elif not odd and min(box[2] - box[0], box[3] - box[1]) >= 3:
+                real = [value for value in grounds if value is not None]
+                floor = sum(real) / len(real) if real else floor
+            bigger, away = self._grow(box, limit)
+            if near and (away == 0 or away > TEXT_GAP):
+                # 여기까지가 마우스 곁의 글자 덩어리다. 빈 곳에서 시작했으면
+                # 멀리 있는 것들을 엮지 않고 비워 둔다
+                near = False
+                if not found and self._has_content(box, limit):
+                    text = box
+            if away == 0:
+                wider = self._absorb(bigger, limit)
+                if wider != bigger:              # 넓혀 보니 막힌 게 아니었다
+                    box = wider
+                    continue
+                gaps = self._gaps(bigger, limit)
+                if not gaps and sum(end != edge for end, edge in
+                                                zip(bigger, limit)) >= 2:
+                    core = self._trim(bigger)
+                    if core is not None and core != bigger and \
+                            _holds(core, x, y) and self._alone(core, limit):
+                        _add(found, core)
+                    _add(found, bigger)
+                    cell = found[-1]
+                # 칸이면 사방으로, 아니면 덜 막힌 쪽으로만 넘어간다
+                bigger = tuple(
+                    end + (-1 if side < 2 else 1)
+                    if end != limit[side] and (not gaps or side in gaps)
+                    else end for side, end in enumerate(bigger))
+            box = self._absorb(bigger, limit)
+
+        chain = []
+        for box in ([text] if text else []) + found:
+            if _size(box) < whole * HUGE_RATIO and \
+                    (not chain or _size(box) > _size(chain[-1]) * 1.04):
+                chain.append(box)
+        if not chain:
+            return [], 0
+        index = self._best(chain, text, whole)
+        card = self._card(chain[index], limit) \
+            if self._is_picture(chain[index]) else None
+        wider = [card] if card is not None else []
+        wider += self._blocks(x, y, limit)
+        for box in sorted(wider, key=_size):
+            place = sum(_size(other) < _size(box) for other in chain)
+            if index < place and _size(box) < whole * HUGE_RATIO and \
+                    _inside(chain[place - 1], box) and \
+                    not _alike(chain[place - 1], box) and \
+                    (place == len(chain) or
+                     _inside(box, chain[place]) and
+                     not _alike(box, chain[place])):
+                chain.insert(place, box)
+        return chain, index
+
+    def _on_picture(self, box):
+        """상자 둘레의 바탕이 고르지 않은지. 화면 부품의 바탕은 한 색이다."""
+        # 바로 옆 줄은 화면 배율 때문에 번져 있을 수 있어 조금 떨어져서 본다
+        l, t, r, b = (box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3)
+        if l < 0 or t < 0 or r >= self.w or b >= self.h:
+            return False
+        around = sorted(b"".join((
+            self._line(False, t, l, r), self._line(False, b, l, r),
+            self._line(True, l, t, b), self._line(True, r, t, b))))
+        tenth = len(around) // 10
+        return around[-1 - tenth] - around[tenth] >= UNEVEN
+
+    def _parted(self, inner, outer):
+        """outer 안에서 빈 줄 너머에 inner 말고 다른 것이 또 있는지."""
+        for side in range(4):
+            upright = side in (0, 2)
+            low, high = (outer[1], outer[3]) if upright else \
+                (outer[0], outer[2])
+            step = -1 if side < 2 else 1
+            blank = False
+            for at in range(inner[side] + step, outer[side], step):
+                if self._ground(upright, at, low, high) is None:
+                    if blank:
+                        return True
+                elif not blank:
+                    # 사진 속 밋밋한 줄 말고, 정말 한 색인 줄만 빈 줄로 친다
+                    line = self._line(upright, at, low, high)
+                    blank = max(line) - min(line) <= 2
+        return False
+
+    def _trim(self, box):
+        """가장자리의 빈 줄을 걷어 낸 상자. 속이 비었으면 None."""
+        box = list(box)
+        for side in (1, 3, 0, 2):
+            upright = side in (0, 2)
+            step = 1 if side < 2 else -1
+            low, high = (box[1], box[3]) if upright else (box[0], box[2])
+            while box[side] != box[side ^ 2] and \
+                    self._ground(upright, box[side], low, high) is not None:
+                box[side] += step
+            if box[side] == box[side ^ 2]:
+                return None
+        return tuple(box)
+
+    def _is_picture(self, box):
+        return min(box[2] - box[0], box[3] - box[1]) >= MIN_SIDE * 2 and \
+            self._plainness(box) < PLAIN
+
+    def _best(self, chain, text, whole):
+        """기본으로 고를 것. 사진 속 작은 무늬보다 사진을 고른다."""
+        index = 0
+        if chain[0] == text and len(chain) > 1 and \
+                _size(chain[1]) <= whole * BIG_SHARE:
+            index = 1
+        for outer in range(index + 1, len(chain)):
+            if _size(chain[outer]) > whole * BIG_SHARE:
+                break
+            if _size(chain[index]) < _size(chain[outer]) * SPECK and \
+                    (self._is_picture(chain[outer]) or
+                     self._on_picture(chain[index])) and \
+                    not self._parted(chain[index], chain[outer]):
+                return outer
+        return index
+
+    def _has_content(self, box, limit):
+        if min(box[2] - box[0], box[3] - box[1]) < 5:
+            return False
+        grounds = self._outside(box, limit)
+        real = [ground for ground in grounds if ground is not None]
+        return bool(real) and max(real) - min(real) <= CORNER_MATCH and \
+            self._matched(box, grounds)
+
+
+def _raw(image):
+    return bytes(image.constBits()), image.bytesPerLine()
+
+
+def _size(box):
+    return (box[2] - box[0] + 1) * (box[3] - box[1] + 1)
+
+
+def _rest(small, big):
+    """big 에서 small 을 뺀 나머지 (한 방향으로 늘린 경우의 앞뒤 조각)."""
+    parts = []
+    if big[0] < small[0]:
+        parts.append((big[0], big[1], small[0] - 1, big[3]))
+    if big[2] > small[2]:
+        parts.append((small[2] + 1, big[1], big[2], big[3]))
+    if big[1] < small[1]:
+        parts.append((big[0], big[1], big[2], small[1] - 1))
+    if big[3] > small[3]:
+        parts.append((big[0], small[3] + 1, big[2], big[3]))
+    return parts
+
+
+def _holds(box, x, y):
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
+def _alike(one, other):
+    return max(abs(a - b) for a, b in zip(one, other)) <= 6
+
+
+def _add(found, box):
+    """먼저 찾은 것과 몇 픽셀 차이뿐이면 (번진 그림자 등) 넣지 않는다."""
+    if not found or not _alike(box, found[-1]):
+        found.append(box)
+
+
+def _inside(small, big):
+    return small[0] >= big[0] and small[1] >= big[1] and \
+        small[2] <= big[2] and small[3] <= big[3]
 
 
 class ScreenEdges:
@@ -118,194 +809,32 @@ class ScreenEdges:
         return hit / float(len(cols)) if cols else 0.0
 
     # ------------------------------------------------- 1. 상자 자동 인식
-    def box_at(self, point: QPoint):
-        """point 를 감싸는 사각형을 찾는다. 못 찾으면 None.
+    def boxes_at(self, point: QPoint, within=None):
+        """point 를 감싸는 상자들을 작은 것부터. (목록, 기본으로 고를 번호)
 
-        두 단계로 한다. 먼저 마우스 바로 주변만 좁게 보고 대충 잡은 뒤,
-        잡힌 상자의 변을 따라 표본을 다시 뿌려 '변 전체가 정말 테두리인지'
-        확인하며 좁혀 간다. 가로와 세로를 번갈아 고치기 때문에
-        작은 아이콘도 잡히고, 글자 덩어리를 테두리로 오해하지도 않는다.
+        within 을 주면 그 사각형(보통 창) 밖으로는 나가지 않는다.
         """
         plane = self._plane_at(point)
         if plane is None:
-            return None
-        geo = plane.geo
-        rows = self._samples(point.y(), geo.y() + 1, geo.y() + plane.h - 1,
-                             spread=TIGHT_SPREAD)
-        cols = self._samples(point.x(), geo.x() + 1, geo.x() + plane.w - 1,
-                             spread=TIGHT_SPREAD)
-        left, right = self._walk_h(plane, point, rows)
-        top, bottom = self._walk_v(plane, point, cols)
-        if None in (left, right, top, bottom):
-            return None
+            return [], 0
+        if plane.maps is None:
+            plane.maps = _Maps(plane)
+        limit = plane.geo if within is None else within.intersected(plane.geo)
+        if limit.width() < MIN_SIDE or limit.height() < MIN_SIDE or \
+                not limit.contains(point):
+            return [], 0
+        dx, dy = plane.geo.x(), plane.geo.y()
+        found, index = plane.maps.boxes(
+            point.x() - dx, point.y() - dy,
+            (limit.left() - dx, limit.top() - dy,
+             limit.right() - dx, limit.bottom() - dy))
+        return ([QRect(QPoint(l + dx, t + dy), QPoint(r + dx, b + dy))
+                 for l, t, r, b in found], index)
 
-        for _ in range(REFINE_PASSES):
-            previous = (left, right, top, bottom)
-            rows = self._even_samples(top + 1, bottom - 1,
-                                      geo.y() + 1, geo.y() + plane.h - 1)
-            if rows:
-                new_left, new_right = self._walk_h(plane, point, rows)
-                if new_left is not None and new_right is not None \
-                        and new_right - new_left >= 2:
-                    left, right = new_left, new_right
-            cols = self._even_samples(left + 1, right - 1,
-                                      geo.x() + 1, geo.x() + plane.w - 1)
-            if cols:
-                new_top, new_bottom = self._walk_v(plane, point, cols)
-                if new_top is not None and new_bottom is not None \
-                        and new_bottom - new_top >= 2:
-                    top, bottom = new_top, new_bottom
-            if (left, right, top, bottom) == previous:
-                break
-
-        # 텅 빈 색 덩어리를 잡았으면 한 겹씩 바깥으로 넓혀 본다
-        for _ in range(GROW_PASSES):
-            if not self._is_blank_box(plane, left, right, top, bottom):
-                break
-            grown = self._grow(plane, left, right, top, bottom)
-            if grown is None:
-                break
-            left, right, top, bottom = grown
-
-        rect = QRect(QPoint(left, top), QPoint(right - 1, bottom - 1))
-        if rect.width() < MIN_BOX or rect.height() < MIN_BOX:
-            return None
-        # 넓히고도 여전히 텅 비어 있으면 쓸모없는 후보다
-        if self._is_blank_box(plane, left, right, top, bottom):
-            return None
-        # 모니터를 거의 다 덮으면 '칸'이라고 할 수 없다
-        if rect.width() >= geo.width() * HUGE_RATIO and \
-                rect.height() >= geo.height() * HUGE_RATIO:
-            return None
-        return rect
-
-    # ------------------------------------------- 텅 빈 상자인지 판정
-    def _is_blank_box(self, plane, left, right, top, bottom):
-        """넓은데 안쪽이 거의 한 가지 색이면 True (사진 여백·빈 공간)."""
-        width = right - left
-        height = bottom - top
-        if width < FLAT_MIN_W and height < FLAT_MIN_H:
-            return False              # 작은 상자는 단색이어도 버튼일 수 있다
-        return self.flatness(plane, left, right, top, bottom) >= FLAT_RATIO
-
-    def flatness(self, plane, left, right, top, bottom):
-        """상자 안쪽에서 가장 흔한 밝기가 차지하는 비율 (0~1)."""
-        geo = plane.geo
-        inner_left = max(geo.x(), left + 2)
-        inner_right = min(geo.x() + plane.w - 1, right - 2)
-        inner_top = max(geo.y(), top + 2)
-        inner_bottom = min(geo.y() + plane.h - 1, bottom - 2)
-        if inner_right - inner_left < 2 or inner_bottom - inner_top < 2:
-            return 0.0
-        xs = self._even_samples(inner_left, inner_right,
-                                geo.x(), geo.x() + plane.w, count=FLAT_GRID)
-        ys = self._even_samples(inner_top, inner_bottom,
-                                geo.y(), geo.y() + plane.h, count=FLAT_GRID)
-        if not xs or not ys:
-            return 0.0
-        counts = {}
-        total = 0
-        for y in ys:
-            base = (y - geo.y()) * plane.bpl
-            for x in xs:
-                value = plane.data[base + (x - geo.x())]
-                bucket = value // (FLAT_TOLERANCE + 1)
-                counts[bucket] = counts.get(bucket, 0) + 1
-                total += 1
-        if not total:
-            return 0.0
-        return max(counts.values()) / float(total)
-
-    def _grow(self, plane, left, right, top, bottom):
-        """텅 빈 상자를 한 겹 넓힌다.
-
-        가로만 · 세로만 · 양쪽 세 가지를 모두 만들어 보고, 그중
-        '내용이 들어 있으면서 가장 작은' 것을 고른다. 네 변을 한꺼번에
-        밀면 가로가 이미 딱 맞는데도 더 벌어져서 화면 전체로 튀어 버린다.
-        """
-        geo = plane.geo
-        current = (left, right, top, bottom)
-
-        rows = self._even_samples(top + 1, bottom - 1,
-                                  geo.y() + 1, geo.y() + plane.h - 1)
-        wider = None
-        if rows:
-            new_left = self._walk(lambda x: self._column_score(plane, x, rows),
-                                  left - 1, -1, geo.x() + 1)
-            new_right = self._walk(lambda x: self._column_score(plane, x, rows),
-                                   right + 1, 1, geo.x() + plane.w - 1)
-            if new_left is not None and new_right is not None:
-                wider = (new_left, new_right)
-
-        cols = self._even_samples(left + 1, right - 1,
-                                  geo.x() + 1, geo.x() + plane.w - 1)
-        taller = None
-        if cols:
-            new_top = self._walk(lambda y: self._row_score(plane, y, cols),
-                                 top - 1, -1, geo.y() + 1)
-            new_bottom = self._walk(lambda y: self._row_score(plane, y, cols),
-                                    bottom + 1, 1, geo.y() + plane.h - 1)
-            if new_top is not None and new_bottom is not None:
-                taller = (new_top, new_bottom)
-
-        candidates = []
-        if taller:
-            candidates.append((left, right, taller[0], taller[1]))
-        if wider:
-            candidates.append((wider[0], wider[1], top, bottom))
-        if wider and taller:
-            candidates.append((wider[0], wider[1], taller[0], taller[1]))
-        candidates = [c for c in candidates if c != current]
-        if not candidates:
-            return None
-
-        filled = [c for c in candidates if not self._is_blank_box(plane, *c)]
-        pool = filled or candidates
-        return min(pool, key=lambda c: (c[1] - c[0]) * (c[3] - c[2]))
-
-    def _walk_h(self, plane, point, rows):
-        geo = plane.geo
-        left = self._walk(lambda x: self._column_score(plane, x, rows),
-                          point.x(), -1, geo.x() + 1)
-        right = self._walk(lambda x: self._column_score(plane, x, rows),
-                           point.x() + 1, 1, geo.x() + plane.w - 1)
-        return left, right
-
-    def _walk_v(self, plane, point, cols):
-        geo = plane.geo
-        top = self._walk(lambda y: self._row_score(plane, y, cols),
-                         point.y(), -1, geo.y() + 1)
-        bottom = self._walk(lambda y: self._row_score(plane, y, cols),
-                            point.y() + 1, 1, geo.y() + plane.h - 1)
-        return top, bottom
-
-    @staticmethod
-    def _even_samples(low, high, limit_low, limit_high, count=SAMPLES):
-        """상자 안쪽에 고르게 표본을 뿌린다 (변 전체가 테두리인지 보려고)."""
-        low = max(low, limit_low)
-        high = min(high, limit_high - 1)
-        if high - low < 2:
-            return []
-        if high - low < count:
-            return list(range(low, high + 1))
-        step = (high - low) / float(count - 1)
-        return [int(round(low + step * i)) for i in range(count)]
-
-    @staticmethod
-    def _walk(score, start, direction, limit):
-        """경계선이 나올 때까지 한쪽 방향으로 나아간다."""
-        value = start
-        steps = 0
-        while steps < MAX_WALK:
-            if direction < 0 and value <= limit:
-                return limit
-            if direction > 0 and value >= limit:
-                return limit
-            if score(value) >= AGREE:
-                return value
-            value += direction
-            steps += 1
-        return None
+    def box_at(self, point: QPoint, within=None):
+        """기본으로 고를 상자 하나. 못 찾으면 None."""
+        found, index = self.boxes_at(point, within)
+        return found[index] if found else None
 
     # ---------------------------------------------------- 2. 테두리 흡착
     def snap_rect(self, rect: QRect, enabled=True) -> QRect:

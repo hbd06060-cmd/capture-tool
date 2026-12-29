@@ -20,7 +20,7 @@ MIN_SIZE = 4
 HINTS_BEFORE = [
     (["드래그"], "캡처할 영역 지정 (경계선에 자동으로 붙습니다)"),
     (["클릭"], "파랗게 잡힌 영역 그대로 캡처"),
-    (["휠"], "잡는 단위 바꾸기 (칸 ↔ 내용 영역 ↔ 창 전체)"),
+    (["휠"], "넓게·좁게 잡기 (칸 ↔ 바깥 칸 ↔ 창 전체)"),
     (["Ctrl"], "누르고 있는 동안 창 전체 (Ctrl+Shift 모니터 전체)"),
     (["Alt"], "누르고 있으면 경계선에 붙지 않음"),
     (["Shift"], "누르고 있으면 정사각형"),
@@ -141,7 +141,8 @@ class SelectionOverlay(QWidget):
         self._hover_from = None        # 마지막으로 계산한 마우스 위치
         self.ladder = None             # 단위영역 층 정보
         self._foreign = QRect()        # 옆 모니터에서 끌고 있는 선택 영역
-        self._step_offset = 0          # 휠로 옮긴 층 (기본 위치에서 몇 칸)
+        self._picked = None            # 휠로 고른 층 (사각형, 종류)
+        self._step_index = 0           # 지금 잡은 층이 몇 번째인지
         self._hover_kind = regions.BOX  # 지금 잡고 있는 것의 종류
         self._step_count = 1           # 이 자리에서 고를 수 있는 층 수
         self._ruler = False            # 화면 자 켜짐
@@ -503,15 +504,26 @@ class SelectionOverlay(QWidget):
         screens = [self._current_screen_rect()]
         return regions.RegionLadder.from_details(details, screens)
 
-    def _detect_box(self, pos):
-        """화면 그림을 보고 마우스 자리의 '칸' 을 찾는다."""
+    def _detect_boxes(self, pos, ladder):
+        """화면 그림을 보고 마우스 자리의 '칸' 들을 찾는다. (목록, 기본 칸)"""
         if self.edges is None or not CONFIG["auto_region"]:
-            return None
+            return [], None
+        layer = ladder.window_at(pos)
         try:
-            found = self.edges.box_at(pos + self.origin)
+            found, index = self.edges.boxes_at(
+                pos + self.origin,
+                self._to_screen_rect(layer.rect) if layer is not None else None)
+            boxes = [self._to_widget_rect(rect) for rect in found]
         except Exception:
-            return None
-        return self._to_widget_rect(found) if found is not None else None
+            return [], None
+        return boxes, boxes[index] if boxes else None
+
+    def _steps_at(self, pos):
+        """마우스 자리에서 고를 수 있는 층들과 기본 번호."""
+        ladder = self._ladder()
+        boxes, favorite = self._detect_boxes(pos, ladder)
+        steps = ladder.ladder_at(pos, boxes)
+        return steps, ladder.default_index(pos, steps, favorite)
 
     def _hover_candidate(self, pos):
         screen = self._current_screen_rect()
@@ -526,24 +538,36 @@ class SelectionOverlay(QWidget):
             self._step_count = 1
             return layer.rect if layer is not None else screen
 
-        steps = ladder.ladder_at(pos, self._detect_box(pos))
+        if self._picked is not None:
+            # 휠로 고른 것은 마우스가 그 안에 있는 동안 그대로 둔다
+            if self._picked[0].contains(pos):
+                self._hover_kind = self._picked[1]
+                return self._picked[0]
+            self._picked = None
+
+        steps, index = self._steps_at(pos)
         if not steps:
             self._hover_kind = regions.SCREEN
             self._step_count = 1
             return screen
-        index = ladder.default_index(pos, steps) + self._step_offset
         rect, kind = regions.pick(steps, index)
         self._hover_kind = kind
-        self._step_count = len(steps)
+        self._step_index, self._step_count = index, len(steps)
         return rect or screen
 
     def step_level(self, delta):
         """휠을 굴려 잡는 단위를 넓히거나 좁힌다."""
         if self._hover_level != 0:
             return False
-        self._step_offset = max(-4, min(4, self._step_offset + delta))
+        pos = self.mapFromGlobal(QCursor.pos())
         self._hover_from = None
-        self._update_hover(self.mapFromGlobal(QCursor.pos()))
+        self._update_hover(pos)
+        steps, _index = self._steps_at(pos)
+        index = regions.step_from(steps, self._hover_rect, delta)
+        if index is not None:
+            self._picked = steps[index]
+            self._step_index, self._step_count = index, len(steps)
+            self._hover_rect, self._hover_kind = steps[index]
         self.update()
         return True
 
@@ -766,7 +790,8 @@ class SelectionOverlay(QWidget):
             return LEVEL_NAMES[1]
         name = STEP_NAMES.get(self._hover_kind, "칸")
         if self._step_count > 1:
-            return "%s  (휠: 단위 바꾸기)" % name
+            return "%s %d/%d  (휠: 넓게·좁게)" % (name, self._step_index + 1,
+                                               self._step_count)
         return name
 
     def wheelEvent(self, event):
@@ -1099,7 +1124,7 @@ class SelectionOverlay(QWidget):
         self.selection = QRect()
         self._finished_selection = False
         self._hover_level = 0
-        self._step_offset = 0
+        self._picked = None
         self._hover_from = None
         self._refresh_hint()
         self._hide_bar()
