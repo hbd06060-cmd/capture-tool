@@ -13,13 +13,14 @@ from PySide6.QtGui import (QColor, QKeySequence, QPainter, QPainterPath,
 from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QLayout, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QScrollArea, QSpinBox, QTabWidget,
-                               QVBoxLayout, QWidget)
+                               QListWidget, QListWidgetItem, QPushButton,
+                               QScrollArea, QSpinBox, QTabWidget, QVBoxLayout,
+                               QWidget)
 
 import theme
 import winutil
 from config import CONFIG, DEFAULTS, HOTKEY_LABELS, default_save_dir
+from sheet import MessageBox
 
 NAME_PRESETS = [
     ("캡처_%Y%m%d_%H%M%S", "캡처_20260825_143012"),
@@ -446,12 +447,12 @@ class SettingsDialog(QDialog):
         (CONFIG["cleanup_enabled"], CONFIG["cleanup_mode"],
          CONFIG["cleanup_days"], CONFIG["cleanup_size_gb"]) = saved
         if not targets:
-            QMessageBox.information(self, "자동 정리",
+            MessageBox.information(self, "자동 정리",
                                     "지금 조건에 해당하는 파일이 없습니다.")
             return
         sample = "\n".join(os.path.basename(str(p)) for p in targets[:8])
         more = "\n… 외 %d개" % (len(targets) - 8) if len(targets) > 8 else ""
-        QMessageBox.information(
+        MessageBox.information(
             self, "자동 정리",
             "지금 조건이면 %d개가 휴지통으로 갑니다.\n\n%s%s"
             % (len(targets), sample, more))
@@ -744,10 +745,10 @@ class SettingsDialog(QDialog):
             self.dir_edit.setText(folder)
 
     def _restore_defaults(self):
-        answer = QMessageBox.question(
+        answer = MessageBox.question(
             self, "기본값으로", "모든 설정을 처음 상태로 되돌릴까요?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes:
+            MessageBox.Yes | MessageBox.No, MessageBox.No)
+        if answer != MessageBox.Yes:
             return
         CONFIG.data = copy.deepcopy(DEFAULTS)
         self._load()
@@ -759,7 +760,7 @@ class SettingsDialog(QDialog):
         entered = [edit.text().strip() for edit in self.hotkey_edits.values()
                    if edit.text().strip()]
         if len(values) != len(entered):
-            QMessageBox.warning(self, "단축키 중복",
+            MessageBox.warning(self, "단축키 중복",
                                 "같은 단축키를 두 곳에 지정할 수 없습니다.")
             return
 
@@ -768,7 +769,7 @@ class SettingsDialog(QDialog):
             try:
                 Path(folder).mkdir(parents=True, exist_ok=True)
             except Exception:
-                QMessageBox.warning(
+                MessageBox.warning(
                     self, "폴더 오류",
                     "지정한 폴더를 사용할 수 없습니다.\n다른 폴더를 골라 주세요.")
                 return

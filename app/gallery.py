@@ -6,13 +6,14 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMenu,
-                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                               QPushButton, QVBoxLayout, QWidget)
 
 import recent
 import theme
 import winutil
 from config import CONFIG
 from settingsdlg import open_folder
+from sheet import MessageBox
 
 THUMB = QSize(168, 108)
 CELL = QSize(190, 168)
@@ -182,11 +183,11 @@ class RecentGallery(QWidget):
         paths = self._selected_paths()
         if not paths:
             return
-        answer = QMessageBox.question(
+        answer = MessageBox.question(
             self, "휴지통으로 보내기",
             "%d개를 휴지통으로 보낼까요?\n휴지통에서 되살릴 수 있습니다." % len(paths),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes:
+            MessageBox.Yes | MessageBox.No, MessageBox.No)
+        if answer != MessageBox.Yes:
             return
         moved = winutil.move_to_recycle_bin(paths)
         if not moved:
