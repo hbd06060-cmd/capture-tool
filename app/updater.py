@@ -568,6 +568,42 @@ def _backup_dir() -> Path:
     return folder
 
 
+_TRY = """
+import importlib, os, sys
+folder = sys.argv[1]
+sys.path.insert(0, folder)
+with open(os.path.join(folder, "main.pyw"), encoding="utf-8") as handle:
+    compile(handle.read(), "main.pyw", "exec")
+for name in sorted(os.listdir(folder)):
+    if name.endswith(".py"):
+        importlib.import_module(name[:-3])
+"""
+
+
+def _try_start(source: Path):
+    """새 코드가 이 컴퓨터의 내장 파이썬에서 읽히는지 미리 본다.
+
+    내장 파이썬에는 빠진 부품이 있어서, 새 코드가 그걸 부르면 바꿔 끼운 뒤에
+    프로그램이 아예 켜지지 않는다. (v1.13.2, v1.13.3 이 그랬다) 켜지지 않으면
+    업데이트로 고칠 수도 없으므로, 바꾸기 전에 확인하고 안 되면 멈춘다.
+    """
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", _TRY, str(source / "app")],
+            cwd=str(source), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return                     # 시험 자체를 못 하면 예전처럼 진행한다
+    if result.returncode == 0:
+        return
+    lines = result.stdout.decode("utf-8", "replace").strip().splitlines()
+    raise UpdateError(
+        "새 버전이 이 컴퓨터에서 켜지지 않아 업데이트를 멈췄습니다.\n"
+        "지금 버전은 그대로 쓰실 수 있습니다.\n(%s)"
+        % (lines[-1][:200] if lines else "코드 %s" % result.returncode))
+
+
 def install(source: Path):
     """새 파일을 프로그램 폴더에 덮어쓴다.
 
@@ -578,6 +614,7 @@ def install(source: Path):
     plan = _planned_files(source)
     if not plan:
         raise UpdateError("바꿀 파일을 찾지 못했습니다. 중단했습니다.")
+    _try_start(source)
 
     backup = _backup_dir()
     done = []        # 되돌릴 때 쓸 (상대경로, 원래 있었는지)

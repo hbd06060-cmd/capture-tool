@@ -4,7 +4,6 @@
 무거운 일(인터넷 연결, 파일 내려받기)은 모두 별도 스레드에서 한다.
 확인하는 동안에도 캡처는 평소처럼 쓸 수 있어야 하기 때문이다.
 """
-import html
 
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
 
@@ -80,7 +79,7 @@ class UpdateDialog(sheet.Sheet):
         self.body.addSpacing(8)
         if result.title():
             title = self.words("", "on_dock")
-            title.say("<b>%s</b>" % html.escape(result.title()), rich=True)
+            title.say("<b>%s</b>" % sheet.plain_text(result.title()), rich=True)
         for note in result.notes():
             self.words("· " + note, "on_dock")
         self.body.addSpacing(8)

@@ -6,7 +6,6 @@
 
 QMessageBox 를 쓰던 자리에는 MessageBox 를 그대로 바꿔 넣으면 된다.
 """
-import html
 import re
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QRectF,
@@ -26,6 +25,18 @@ PAD = 24                 # 카드 안쪽 여백
 RADIUS = 22
 SEE_THROUGH = 214        # 바탕의 불투명한 정도 (255 가 꽉 찬 색)
 WIDTH = 420              # 글이 차지하는 너비
+
+
+def plain_text(text):
+    """글자를 서식으로 읽히지 않게 바꾼다.
+
+    파이썬의 html 부품을 쓰면 안 된다. 배포본의 내장 파이썬에는 용량을
+    줄이느라 빠져 있어서, 부르는 순간 프로그램이 아예 켜지지 않는다.
+    """
+    for mark, safe in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"),
+                       ('"', "&quot;"), ("'", "&#x27;")):
+        text = text.replace(mark, safe)
+    return text
 
 
 def _frost(screen):
@@ -451,7 +462,7 @@ def reference(parent, title, text, hint=""):
     """'키   설명' 줄로 된 글을 두 칸에 가지런히 맞춰 보여 준다."""
     rows = []
     for line in text.split("\n"):
-        plain = html.escape(line.strip())
+        plain = plain_text(line.strip())
         if not plain:
             continue
         if not line.startswith(" "):
@@ -465,12 +476,12 @@ def reference(parent, title, text, hint=""):
         key, means = (parts + [""])[:2]
         if not means:
             rows.append("<tr><td colspan=2 style='padding:2px 0'>%s</td></tr>"
-                        % html.escape(key))
+                        % plain_text(key))
         else:
             rows.append("<tr><td width=230 style='padding:2px 12px 2px 0;"
                         " color:%s'>%s</td><td style='padding:2px 0'>%s</td>"
-                        "</tr>" % (theme.COLORS["on_dock"], html.escape(key),
-                                   html.escape(means)))
+                        "</tr>" % (theme.COLORS["on_dock"], plain_text(key),
+                                   plain_text(means)))
     box = Sheet(title, parent, 600)
     if hint:
         box.words(hint, "dock_sub")
