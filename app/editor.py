@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """캡처 이미지 편집 창."""
+import math
 import os
 
 from PySide6.QtCore import (QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 import imageops
 import saver
+import sharp
 from config import CONFIG
 from shapes import Shape
 
@@ -98,7 +100,8 @@ class Canvas(QWidget):
         self.base = image
         self.original = image.copy()
         self.shapes = []
-        self.zoom = 1.0
+        self.zoom = 1.0                # 그림 1 픽셀이 차지하는 논리 픽셀
+        self._drawer = sharp.SharpDrawer()
         self.tool = "rect"
         self.color = QColor(CONFIG["pen_color"])
         self.pen_width = int(CONFIG["pen_width"])
@@ -135,8 +138,8 @@ class Canvas(QWidget):
 
     # ------------------------------------------------------------ 상태
     def _sync_size(self):
-        self.setFixedSize(QSize(max(1, int(self.base.width() * self.zoom)),
-                                max(1, int(self.base.height() * self.zoom))))
+        self.setFixedSize(QSize(max(1, math.ceil(self.width_px() - 0.01)),
+                                max(1, math.ceil(self.height_px() - 0.01))))
         self.update()
 
     def set_zoom(self, zoom):
@@ -253,9 +256,8 @@ class Canvas(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, self.zoom < 1.0)
-        painter.drawImage(QRectF(0, 0, self.width_px(), self.height_px()),
-                          self.base, QRectF(self.base.rect()))
+        self._drawer.draw(painter, self.base, self.width_px(),
+                          self.height_px(), self.devicePixelRatioF() or 1.0)
         painter.scale(self.zoom, self.zoom)
         painter.setRenderHint(QPainter.Antialiasing, True)
         for shape in self.shapes:
@@ -1026,11 +1028,16 @@ class EditorWindow(QMainWindow):
     def _resize_to_image(self, image):
         screen = QGuiApplication.primaryScreen()
         available = screen.availableGeometry() if screen else QRect(0, 0, 1280, 800)
-        width = min(image.width() + 60, int(available.width() * 0.9))
-        height = min(image.height() + 190, int(available.height() * 0.9))
+        # 100% 는 '그림 1 픽셀 = 화면 실제 1 픽셀' (윈도우 배율과 무관)
+        actual = 1.0 / ((screen.devicePixelRatio() if screen else 1.0) or 1.0)
+        shown_w = int(image.width() * actual)
+        shown_h = int(image.height() * actual)
+        width = min(shown_w + 60, int(available.width() * 0.9))
+        height = min(shown_h + 190, int(available.height() * 0.9))
         self.resize(max(760, width), max(520, height))
-        if image.width() + 60 > available.width() * 0.9 or \
-                image.height() + 190 > available.height() * 0.9:
+        self.canvas.set_zoom(actual)
+        if shown_w + 60 > available.width() * 0.9 or \
+                shown_h + 190 > available.height() * 0.9:
             fit_w = (available.width() * 0.85) / max(1, image.width())
             fit_h = (available.height() * 0.72) / max(1, image.height())
             # 스크롤 캡처처럼 세로로 긴 그림은 폭에만 맞춘다.
@@ -1039,7 +1046,7 @@ class EditorWindow(QMainWindow):
                 fit = fit_w
             else:
                 fit = min(fit_w, fit_h)
-            self.canvas.set_zoom(min(1.0, fit))
+            self.canvas.set_zoom(min(actual, fit))
         self.move(available.center() - self.rect().center())
 
     def _build_toolbars(self):
@@ -1176,7 +1183,8 @@ class EditorWindow(QMainWindow):
 
         add("확대", "Ctrl++", lambda: self._zoom_by(1.25))
         add("축소", "Ctrl+-", lambda: self._zoom_by(0.8))
-        add("100%", "Ctrl+0", lambda: self._set_zoom(1.0))
+        add("100%", "Ctrl+0", lambda: self._set_zoom(
+            1.0 / (self.devicePixelRatioF() or 1.0)))
         add("창에 맞춤", "Ctrl+9", self.fit_to_window)
         actions.addSeparator()
 
@@ -1794,7 +1802,7 @@ class EditorWindow(QMainWindow):
         self.undo_action.setEnabled(self.canvas.can_undo())
         self.redo_action.setEnabled(self.canvas.can_redo())
         self.zoom_label.setText(" %d%%  ·  %d × %d " % (
-            round(self.canvas.zoom * 100),
+            round(self.canvas.zoom * (self.devicePixelRatioF() or 1.0) * 100),
             self.canvas.base.width(), self.canvas.base.height()))
         if self.canvas.is_modified():
             self._saved_clean = False

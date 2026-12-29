@@ -18,6 +18,7 @@ from PySide6.QtGui import (QAction, QColor, QCursor, QFont, QGuiApplication,
 from PySide6.QtWidgets import QMenu, QWidget
 
 import saver
+import sharp
 import winutil
 
 FOLD_SIDE = 120            # 접었을 때 긴 변 길이(논리 픽셀)
@@ -34,7 +35,8 @@ class PinWindow(QWidget):
                  opacity=None, locked=False):
         super().__init__(parent)
         self.image = image
-        self.scale = 1.0
+        self.scale = 1.0                 # 그림 1 픽셀이 차지하는 논리 픽셀
+        self._drawer = sharp.SharpDrawer()
         self.locked = bool(locked)
         self.passthrough = False
         self.folded = False
@@ -68,8 +70,9 @@ class PinWindow(QWidget):
         available = screen.availableGeometry()
         limit_w = available.width() * 0.8
         limit_h = available.height() * 0.8
-        scale = 1.0
-        if self.image.width() > limit_w or self.image.height() > limit_h:
+        scale = 1.0 / (screen.devicePixelRatio() or 1.0)   # 실제 크기
+        if self.image.width() * scale > limit_w or \
+                self.image.height() * scale > limit_h:
             scale = min(limit_w / max(1, self.image.width()),
                         limit_h / max(1, self.image.height()))
         return max(0.05, min(1.0, scale))
@@ -97,8 +100,8 @@ class PinWindow(QWidget):
 
     def _apply_scale(self, scale):
         self.scale = max(0.05, min(8.0, scale))
-        width = max(24, int(self.image.width() * self.scale))
-        height = max(24, int(self.image.height() * self.scale))
+        width = max(24, int(round(self.image.width() * self.scale)))
+        height = max(24, int(round(self.image.height() * self.scale)))
         self.setFixedSize(QSize(width, height))
         self.update()
 
@@ -115,9 +118,12 @@ class PinWindow(QWidget):
     # ---------------------------------------------------------- 그리기
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        painter.drawImage(QRectF(0, 0, self.width(), self.height()),
-                          self.image, QRectF(self.image.rect()))
+        width = self.image.width() * self.scale
+        height = self.image.height() * self.scale
+        if min(width, height) < 24:           # 최소 크기에 맞춰 늘린 창
+            width, height = self.width(), self.height()
+        self._drawer.draw(painter, self.image, width, height,
+                          self.devicePixelRatioF() or 1.0)
         painter.setBrush(Qt.NoBrush)
         if self.passthrough:
             pen = QPen(QColor(60, 150, 255, 230), 2)
@@ -263,9 +269,9 @@ class PinWindow(QWidget):
         menu.addSeparator()
 
         view_menu = menu.addMenu("크기 · 방향")
-        add("실제 크기 (100%)\t0", lambda: self._set_scale_keep_center(1.0),
+        add("실제 크기 (100%)\t0", lambda: self._set_scale_keep_center(self._actual()),
             parent_menu=view_menu)
-        add("절반 크기 (50%)", lambda: self._set_scale_keep_center(0.5),
+        add("절반 크기 (50%)", lambda: self._set_scale_keep_center(self._actual() / 2),
             parent_menu=view_menu)
         view_menu.addSeparator()
         add("왼쪽으로 돌리기\t1", lambda: self.transform("left"),
@@ -304,9 +310,14 @@ class PinWindow(QWidget):
             return
         if self.folded:
             self.folded = False
-        self._set_scale_keep_center(1.0 if self._fits(1.0)
+        self._set_scale_keep_center(self._actual()
+                                    if self._fits(self._actual())
                                     else self._initial_scale())
         self.setWindowOpacity(1.0)
+
+    def _actual(self):
+        """그림 1 픽셀 = 화면 실제 1 픽셀이 되는 크기 (100%)."""
+        return 1.0 / (self.devicePixelRatioF() or 1.0)
 
     def _fits(self, scale):
         screen = QGuiApplication.screenAt(self.frameGeometry().center()) or \
@@ -419,12 +430,23 @@ def parse_color(text):
     return None
 
 
+def _card_image(width, height):
+    """카드용 빈 그림 — 화면 배율만큼 촘촘하게 만들어 글자가 또렷하다."""
+    screen = QGuiApplication.screenAt(QCursor.pos()) or \
+        QGuiApplication.primaryScreen()
+    ratio = (screen.devicePixelRatio() if screen else 1.0) or 1.0
+    image = QImage(int(round(width * ratio)), int(round(height * ratio)),
+                   QImage.Format_RGB32)
+    return image, ratio
+
+
 def color_card(color: QColor) -> QImage:
     """색 견본 카드 — 큰 색 네모 + HEX · RGB 글자."""
     width, swatch_h, text_h = 220, 120, 58
-    image = QImage(width, swatch_h + text_h, QImage.Format_RGB32)
+    image, ratio = _card_image(width, swatch_h + text_h)
     image.fill(QColor(250, 250, 252))
     painter = QPainter(image)
+    painter.scale(ratio, ratio)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.fillRect(QRect(0, 0, width, swatch_h), color)
     font = QFont()
@@ -463,11 +485,13 @@ def text_card(text="", html=None, max_width=520) -> QImage:
     doc.setTextWidth(max(120, min(max_width, ideal)))
     size = doc.size().toSize()
     height = min(size.height(), 1600)
-    image = QImage(max(60, size.width()), max(30, height), QImage.Format_RGB32)
+    width = max(60, size.width())
+    image, ratio = _card_image(width, max(30, height))
     image.fill(QColor(255, 255, 254))
     painter = QPainter(image)
+    painter.scale(ratio, ratio)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.TextAntialiasing, True)
-    doc.drawContents(painter, QRectF(0, 0, image.width(), height))
+    doc.drawContents(painter, QRectF(0, 0, width, height))
     painter.end()
     return image

@@ -56,12 +56,15 @@ class QuickView(QWidget):
         self.setMouseTracking(True)
         self.setStyleSheet(_STYLE)
 
-        self.thumb = image.scaled(THUMB_W, THUMB_H, Qt.KeepAspectRatio,
-                                  Qt.SmoothTransformation)
+        dpr = self.devicePixelRatioF() or 1.0
+        self.thumb = image.scaled(int(THUMB_W * dpr), int(THUMB_H * dpr),
+                                  Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        thumb_w = int(round(self.thumb.width() / dpr))
+        thumb_h = int(round(self.thumb.height() / dpr))
         width = THUMB_W + PAD * 2
-        self.thumb_rect = QRect(PAD + (THUMB_W - self.thumb.width()) // 2,
-                                PAD + 20 + (THUMB_H - self.thumb.height()) // 2,
-                                self.thumb.width(), self.thumb.height())
+        self.thumb_rect = QRect(PAD + (THUMB_W - thumb_w) // 2,
+                                PAD + 20 + (THUMB_H - thumb_h) // 2,
+                                thumb_w, thumb_h)
         height = PAD + 20 + THUMB_H + 8 + 30 + PAD
         self.setFixedSize(width, height)
         self._build_buttons()
