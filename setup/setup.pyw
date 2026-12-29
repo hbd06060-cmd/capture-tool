@@ -153,19 +153,22 @@ def used_text(stamp):
 
 # ============================================================ 일꾼
 class Scanner(QThread):
-    seen = Signal(str, int, int)
+    seen = Signal(str, str, int, int)
     done = Signal(object, str)
 
-    def __init__(self, roots=None):
+    def __init__(self, roots=None, thorough=False):
         super().__init__()
         self.roots, self.enough = roots, False
+        self.thorough = thorough
 
     def run(self):
         found, wrong = [], ""
         try:
             found = engine.scan(
-                self.roots, lambda f, n, got: self.seen.emit(f, n, len(got)),
-                lambda: self.enough, ignore=[PAYLOAD])
+                self.roots, lambda root, folder, count, got: self.seen.emit(
+                    root, folder, count, len(got)),
+                lambda: self.enough, ignore=[PAYLOAD],
+                thorough=self.thorough)
         except Exception:
             wrong = traceback.format_exc()
         self.done.emit(found, wrong)
@@ -226,14 +229,16 @@ class Job(QThread):
         if plan["mode"] == UPDATE:
             item = plan["item"]
             self.step.emit("실행 중인 캡처도구를 끄고 있어요", None)
-            engine.stop_running([item], python, main)
+            gone = plan["remove"]
+            engine.stop_running([item] + gone, python, main)
             self.step.emit("새 버전으로 바꾸고 있어요", None)
             engine.update(item, source, remover)
-            try:
-                engine.hook_up(item.folder, version)
+            try:                       # 치울 것이 자동 실행이면 넘겨받는다
+                engine.hook_up(item.folder, version, True if any(
+                    i.autostart for i in gone) else None)
             except Exception:
                 log(traceback.format_exc())
-            out["target"] = item.folder
+            self._clear([(i, i.folder) for i in gone], item.folder, out)
             return out
 
         target = Path(plan["target"])
@@ -268,16 +273,23 @@ class Job(QThread):
             out["notes"].append("윈도우 앱 목록에 올리지 못했어요. 쓰는 "
                                 "데는 지장 없어요.")
 
-        # 여기부터는 새것이 이미 깔린 뒤다. 치우다 막혀도 쓰는 데 지장 없다.
-        for number, item in enumerate(gone):
-            here = engine.same(item.folder, target)
-            folder = aside if here else item.folder
+        self._clear([(i, aside if engine.same(i.folder, target)
+                      else i.folder) for i in gone], target, out)
+        return out
+
+    def _clear(self, gone, target, out):
+        """예전 것들을 휴지통으로. [(찾은 것, 지금 있는 폴더)]
+
+        새것이 이미 깔린 뒤라, 치우다 막혀도 쓰는 데 지장 없다.
+        """
+        saves = [engine._save_dir(target)]     # 앞으로도 쓸 저장 폴더는 남긴다
+        for number, (item, folder) in enumerate(gone):
             if folder is None:
                 continue
             self.step.emit("예전 것을 휴지통으로 보내고 있어요",
                            number / len(gone))
             try:
-                clean, kept = engine.clear_out(folder)
+                clean, kept = engine.clear_out(folder, saves)
             except Exception:
                 log(traceback.format_exc())
                 clean, kept = False, []
@@ -287,10 +299,10 @@ class Job(QThread):
             elif kept:
                 out["notes"].append("캡처도구 것이 아닌 파일 %d개는 남겨 "
                                     "두었어요: %s" % (len(kept), folder))
-        engine.fix_links([i.folder for i in gone], target / engine.LAUNCHER)
+        engine.fix_links([i.folder for i, _ in gone],
+                         target / engine.LAUNCHER)
         out["target"] = target
         out["removed"] = len(gone)
-        return out
 
 
 # ============================================================ 창
@@ -304,6 +316,8 @@ class Setup(sheet.Sheet):
         self.roots = roots
         self.found, self.rows = [], []
         self.worker = None
+        self.looked = 0
+        self.tidy = True                   # 업데이트할 때 중복도 치우기
         self.busy = False                  # 닫으면 안 되는 때
         self.page = None
         self.mode = FRESH
@@ -371,11 +385,14 @@ class Setup(sheet.Sheet):
                                     self.height())))
 
     # ------------------------------------------------------ 1. 찾기
-    def scan_page(self):
+    def scan_page(self, thorough=False):
         self.skip = False
+        self.thorough = thorough
         self._fresh_page("컴퓨터를 살펴보고 있어요")
-        self._say("이미 깔린 캡처도구가 있는지 저장장치를 모두 찾아봅니다. "
-                  "1~2분쯤 걸릴 수 있어요.")
+        self._say("모든 폴더를 하나하나 열어 봅니다. 몇 분 걸릴 수 있어요."
+                  if thorough else
+                  "이미 깔린 캡처도구가 있는지 드라이브마다 찾아봅니다. "
+                  "하나를 찾아도 멈추지 않아요.")
         self.lines.addSpacing(6)
         bar = sheet.Bar(self.page)
         bar.set_part(None)
@@ -391,17 +408,30 @@ class Setup(sheet.Sheet):
         QTimer.singleShot(700, self._scan)
 
     def _scan(self):
-        self.worker = Scanner(self.roots)
+        self.worker = Scanner(self.roots, self.thorough)
         self.worker.enough = self.skip
         self.worker.seen.connect(self._seen)
         self.worker.done.connect(self._scanned)
         self.worker.start()
 
-    def _seen(self, folder, count, got):
+    def _seen(self, root, folder, count, got):
         self.where.setText(self.where.fontMetrics().elidedText(
             folder or " ", Qt.ElideMiddle, self.wide - 4))
-        self.count.say("찾은 캡처도구 %d개  ·  살펴본 폴더 %s개"
-                       % (got, format(count, ",")))
+        self.looked = count
+        name = "%s 드라이브" % root[0] if root[1:] == ":\\" else \
+            "자주 쓰는 폴더"
+        self.count.say("%s 확인 중  ·  찾은 캡처도구 %d개" % (name, got)
+                       if root else "찾은 캡처도구 %d개" % got)
+
+    def _looked(self):
+        """어디까지 봤는지 한 줄."""
+        names = "·".join(d[0] for d in engine.drives())
+        if self.skip:
+            return "찾기를 중간에 그만둬서, 못 찾은 것이 있을 수 있어요."
+        return "%s폴더 %s개를 살펴봤어요.%s" % (
+            names + " 드라이브의 " if names else "",
+            format(self.looked, ","), "" if self.thorough else
+            " 아주 깊은 곳은 건너뛰었어요.")
 
     def _enough(self):
         self.skip = True
@@ -455,10 +485,16 @@ class Setup(sheet.Sheet):
         if self.mode == FRESH:
             self._options()
         elif len(found) > 1:
-            self._say("고르지 않은 것은 그대로 둡니다.")
+            rest = self._tick("고르지 않은 나머지는 휴지통으로 보내기",
+                              self.tidy, self.lines)
+            rest.toggled.connect(lambda on: setattr(self, "tidy", on))
         if any(i.running for i in found):
             self._say("지금 켜져 있는 캡처도구는 자동으로 꺼집니다. 편집 중인 "
                       "그림이 있으면 먼저 저장해 주세요.", "on_dock")
+        self._say(self._looked())
+        if not self.thorough:
+            self.button("더 샅샅이 찾기", lambda: QTimer.singleShot(
+                0, lambda: self.scan_page(True)), left=True)
         self.button("취소", self.reject)
         self.button("업데이트" if self.mode == UPDATE else
                     "재설치" if found else "설치", self._go, main=True)
@@ -547,10 +583,10 @@ class Setup(sheet.Sheet):
                   "되살릴 수 있어요." if self.found else
                   "시작 메뉴와 '설치된 앱' 목록에도 올라갑니다.")
 
-    def _tick(self, text, on):
+    def _tick(self, text, on, where=None):
         row = Choice(text, mark="check", parent=self.page)
         row.setChecked(on)
-        self.ticks.addWidget(row)
+        (where or self.ticks).addWidget(row)
         return row
 
     def _show_place(self):
@@ -571,7 +607,10 @@ class Setup(sheet.Sheet):
     # ------------------------------------------------------ 3. 하기
     def _go(self):
         if self.mode == UPDATE:
-            plan = {"mode": UPDATE, "item": self.pick, "found": self.found}
+            # 코드 보관 폴더(.git 이 있는 것)는 여기서 치우지 않는다
+            plan = {"mode": UPDATE, "item": self.pick, "found": self.found,
+                    "remove": [i for i in self.found if self.tidy and
+                               i is not self.pick and not i.source_copy]}
         else:
             remove = list(self.chosen)
             here = [i for i in self.found
@@ -690,6 +729,21 @@ def log(text):
         pass
 
 
+def close_splash():
+    """이 창이 떴으니 '준비하고 있어요' 카드(splash.exe)를 거두게 한다."""
+    if os.name != "nt":
+        return
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenEventW.restype = ctypes.c_void_p
+    kernel32.OpenEventW.argtypes = [ctypes.c_uint32, ctypes.c_int,
+                                    ctypes.c_wchar_p]
+    handle = kernel32.OpenEventW(2, 0, "Local\\CaptureToolSetupReady")
+    if handle:
+        kernel32.SetEvent(ctypes.c_void_p(handle))
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
 def main():
     global trace                       # 통째로 튕겨도 그 자리가 남게
     try:
@@ -716,6 +770,7 @@ def main():
     log("설치 프로그램 시작 (들어 있는 버전 v%s)"
         % updater._version_in(PAYLOAD / "app" / "config.py"))
     window = Setup()
+    QTimer.singleShot(30, close_splash)
     window.exec()
     worker = window.worker
     if worker is not None and worker.isRunning():

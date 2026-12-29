@@ -37,6 +37,15 @@ ${Using:StrFunc} UnStrStr
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\CaptureTool"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 
+Function HideSplash       ; 보통은 setup.pyw 가 먼저 거둔다
+  System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\CaptureToolSetupReady") p .r1'
+  ${If} $1 P<> 0
+    System::Call 'kernel32::SetEvent(p r1)'
+    System::Call 'kernel32::CloseHandle(p r1)'
+    Sleep 200               ; 그림 파일이 풀려야 임시 폴더가 지워진다
+  ${EndIf}
+FunctionEnd
+
 Section
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "64비트 윈도우에서만 쓸 수 있습니다."
@@ -44,18 +53,22 @@ Section
     Quit
   ${EndIf}
   InitPluginsDir
-  Banner::show "캡처도구 설치를 준비하고 있어요…"
+  SetOutPath "$PLUGINSDIR"
+  File "${SPLASH}\splash.exe"
+  File "${SPLASH}\splash.png"
+  Exec '"$PLUGINSDIR\splash.exe"'
   SetOutPath "$PLUGINSDIR\p"
   File /r "${PAYLOAD}\*"
   WriteUninstaller "$PLUGINSDIR\p\제거.exe"
-  Banner::destroy
   ${If} ${Errors}
+    Call HideSplash
     MessageBox MB_ICONSTOP "설치 파일을 풀지 못했습니다. 저장 공간이 모자라거나 백신이 막고 있을 수 있습니다."
     SetErrorLevel 2
     Quit
   ${EndIf}
   ExecWait '"$PLUGINSDIR\p\runtime\pythonw.exe" -B -X utf8 "$PLUGINSDIR\p\setup\setup.pyw"' $0
   SetOutPath "$TEMP"
+  Call HideSplash
   ${If} $0 != 0
     MessageBox MB_ICONSTOP "설치 프로그램이 도중에 멈췄습니다. (코드 $0)$\n$\n자세한 내용은 아래 파일에 있습니다.$\n$TEMP\캡처도구_설치기록.txt"
     SetErrorLevel 2

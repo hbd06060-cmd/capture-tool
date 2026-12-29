@@ -15,7 +15,6 @@ import os
 import shutil
 import subprocess
 import time
-from collections import deque
 from pathlib import Path
 
 import updater
@@ -100,6 +99,12 @@ _SKIP = {"$recycle.bin", "system volume information", "windows", "windows.old",
          "$windows.~bt", "$windows.~ws", "recovery", "windowsapps", "winsxs",
          "node_modules", ".git", "__pycache__", "site-packages",
          "$winreagent", "msocache"}
+# 다른 프로그램들의 자리라 바로 아래 칸까지만 본다 (빠르게 찾을 때)
+_SHALLOW = {"program files", "program files (x86)", "programdata", "appdata",
+            "steamapps", "steamlibrary", "riot games", "epic games",
+            "xboxgames", "intel", "amd", "nvidia", "drivers"}
+DEPTH = 6                 # 빠르게 찾을 때 내려가 보는 깊이
+WORKERS = 8
 
 
 def drives():
@@ -157,20 +162,59 @@ def _registered():
     return out
 
 
-def scan(roots=None, tell=None, stop=None, ignore=(), quick=None):
+def _look(jobs):
+    """폴더 몇 개를 들여다본다. [(폴더, 캡처도구인지, 더 볼 폴더들)]"""
+    out = []
+    for folder, left in jobs:
+        names, deeper = set(), []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    name = entry.name
+                    names.add(name)
+                    try:
+                        if not entry.is_dir(follow_symlinks=False) or \
+                                entry.is_junction():
+                            continue
+                    except OSError:
+                        continue
+                    low = name.lower()
+                    if low in _SKIP:
+                        continue
+                    rest = left
+                    if left is not None:
+                        if left <= 0 or low.startswith("."):
+                            continue
+                        rest = min(left - 1, 1) if low in _SHALLOW \
+                            else left - 1
+                    deeper.append((entry.path, rest))
+        except OSError:
+            pass
+        mine = ("app" in names or LAUNCHER in names) and is_install(folder)
+        # 찾은 것의 안쪽은 보지 않는다 (백업 속의 옛 코드까지 세지 않게)
+        out.append((folder, mine, [] if mine else deeper))
+    return out
+
+
+def scan(roots=None, tell=None, stop=None, ignore=(), quick=None,
+         thorough=False):
     """저장장치를 훑어 캡처도구 폴더를 모두 찾는다.
 
-    tell(지금 보는 폴더, 훑은 폴더 수, 찾은 목록) 을 가끔 부르고,
-    stop() 이 참이면 거기서 멈춘다. 얕은 폴더부터 본다.
+    하나를 찾아도 멈추지 않고 모든 드라이브를 본다. 여러 갈래로
+    나눠 보고, 다른 프로그램의 속처럼 있을 리 없는 곳은 건너뛴다.
+    thorough 면 건너뛰지 않고 샅샅이 본다.
+
+    tell(드라이브, 폴더, 훑은 폴더 수, 찾은 목록) 을 가끔 부르고,
+    stop() 이 참이면 거기서 멈춘다.
     """
+    from concurrent.futures import ThreadPoolExecutor
     found, seen = [], set()
     ignore = [str(p) for p in ignore]
     count, last = 0, 0.0
 
     def add(folder):
-        if any(same(folder, f.folder) for f in found):
-            return
-        found.append(Found(folder))
+        if not any(same(folder, f.folder) for f in found):
+            found.append(Found(folder))
 
     if quick is None:
         quick = _registered() if IS_WIN else []
@@ -179,43 +223,36 @@ def scan(roots=None, tell=None, stop=None, ignore=(), quick=None):
             add(folder)
     if roots is None:
         roots = _likely_places() + drives()
-    for root in roots:
-        queue = deque([str(root)])
-        while queue:
-            if stop is not None and stop():
-                return finish(found)
-            folder = queue.popleft()
-            mark = os.path.normcase(os.path.normpath(folder))
-            if mark in seen or any(inside(folder, p) for p in ignore):
-                continue
-            seen.add(mark)
-            count += 1
-            now = time.time()
-            if tell is not None and now - last > .08:
-                last = now
-                tell(folder, count, found)
-            names, deeper = set(), []
-            try:
-                with os.scandir(folder) as entries:
-                    for entry in entries:
-                        name = entry.name
-                        names.add(name)
-                        try:
-                            if entry.is_junction() or not entry.is_dir(
-                                    follow_symlinks=False):
-                                continue
-                        except OSError:
-                            continue
-                        if name.lower() not in _SKIP:
-                            deeper.append(entry.path)
-            except OSError:
-                continue
-            if ("app" in names or LAUNCHER in names) and is_install(folder):
-                add(folder)                # 백업 속의 옛 코드까지 세지 않게
-                continue                   # 이 안쪽은 더 보지 않는다
-            queue.extend(deeper)
+    depth = None if thorough else DEPTH
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for root in roots:
+            level = [(str(root), depth)]
+            while level:
+                jobs = []
+                for folder, left in level:
+                    mark = os.path.normcase(folder).rstrip("\\/")
+                    if mark not in seen and \
+                            not any(inside(folder, p) for p in ignore):
+                        seen.add(mark)
+                        jobs.append((folder, left))
+                level = []
+                parts = [jobs[i:i + 48] for i in range(0, len(jobs), 48)]
+                for start in range(0, len(parts), WORKERS * 2):
+                    if stop is not None and stop():
+                        return finish(found)
+                    for done in pool.map(_look,
+                                         parts[start:start + WORKERS * 2]):
+                        for folder, mine, deeper in done:
+                            count += 1
+                            if mine:
+                                add(folder)
+                            level.extend(deeper)
+                        now = time.time()
+                        if tell is not None and done and now - last > .05:
+                            last = now
+                            tell(str(root), done[-1][0], count, found)
     if tell is not None:
-        tell("", count, found)
+        tell("", "", count, found)
     return finish(found)
 
 
@@ -357,6 +394,12 @@ def update(item, source, remover=None):
             updater.copy_file(remover, item.folder / REMOVER)
         except OSError:
             pass
+        spare, mine = Path(remover).parent / LAUNCHER, item.folder / LAUNCHER
+        try:                   # 쓰던 실행기도 받은 것도 망가졌을 때
+            if not updater.sound_exe(mine) and updater.sound_exe(spare):
+                updater.copy_file(spare, mine)
+        except OSError:
+            pass
     return result
 
 
@@ -418,13 +461,20 @@ def build(target, source, runtime, remover=None, tell=None):
             to = stage / relative
             to.parent.mkdir(parents=True, exist_ok=True)
             updater.copy_file(new_file, to)
-        updater.copy_file(Path(source) / LAUNCHER, stage / LAUNCHER)
+        # 받은 실행기가 망가져 있으면 설치 파일에 든 것을 쓴다
+        spare = Path(runtime).parent / LAUNCHER
+        good = [p for p in (Path(source) / LAUNCHER, spare)
+                if updater.sound_exe(p)]
+        if not good:
+            raise SetupError("캡처도구.exe 가 온전하지 않아 설치를 "
+                             "멈췄습니다. 바뀐 것은 없습니다.")
+        updater.copy_file(good[0], stage / LAUNCHER)
         if remover and Path(remover).is_file():
             updater.copy_file(remover, stage / REMOVER)
         (stage / "자료").mkdir(exist_ok=True)
         if IS_WIN:
             updater._try_start(stage, stage / "runtime" / "python.exe")
-    except updater.UpdateError:
+    except (updater.UpdateError, SetupError):
         shutil.rmtree(stage, ignore_errors=True)
         raise
     except OSError as exc:
@@ -675,8 +725,14 @@ def hook_up(target, version, autostart=None, desktop=False):
 
 def launch(target):
     """깐 것을 켠다. 설치 프로그램이 꺼져도 남아 있게 따로 띄운다."""
+    target = Path(target)
     flags = 0x00000008 | 0x00000200 if IS_WIN else 0
     skip = ("PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH")
     env = {k: v for k, v in os.environ.items() if k.upper() not in skip}
-    subprocess.Popen([str(Path(target) / LAUNCHER)], cwd=str(target), env=env,
-                     close_fds=True, creationflags=flags)
+    extra = dict(cwd=str(target), env=env, close_fds=True,
+                 creationflags=flags)
+    try:
+        subprocess.Popen([str(target / LAUNCHER)], **extra)
+    except OSError:                    # 실행기가 막히면 안쪽 것을 바로 켠다
+        subprocess.Popen([str(target / "runtime" / "pythonw.exe"),
+                          str(target / "app" / "main.pyw")], **extra)
