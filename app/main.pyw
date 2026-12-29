@@ -114,6 +114,14 @@ def _install_excepthook():
                     "예상치 못한 문제가 발생했습니다.\n\n%s\n\n"
                     "자세한 내용은 '오류기록.txt' 에 저장했습니다."
                     % str(exc_value)[:400])
+            elif os.name == "nt":
+                # 켜지는 도중이라 창을 못 그릴 때도 이유는 보여 준다
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    None, "켜는 중에 문제가 생겼습니다.\n\n%s\n\n"
+                    "자세한 내용은 아래 파일에 있습니다.\n%s"
+                    % (str(exc_value)[:400], _log_path()),
+                    "캡처도구 오류", 0x10)
         except Exception:
             pass
     sys.excepthook = hook

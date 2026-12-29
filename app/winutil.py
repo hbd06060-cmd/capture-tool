@@ -940,9 +940,10 @@ class _GUID(ctypes.Structure):
                 ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
 
     def __init__(self, text):
-        import uuid
         super().__init__()
-        ctypes.memmove(ctypes.byref(self), uuid.UUID(text).bytes_le, 16)
+        a, b, c, d, e = text.split("-")
+        self.a, self.b, self.c = int(a, 16), int(b, 16), int(c, 16)
+        self.d[:] = list(bytes.fromhex(d + e))
 
 
 class _PropertyKey(ctypes.Structure):
