@@ -1524,7 +1524,7 @@ class CaptureApp(QObject):
             "스크롤 캡처\n"
             "  자동 진행 중          Esc 로 중단 (여기까지 이어붙여 줍니다)\n"
             "                       휠 칸 수를 알아서 맞추고, 안 맞으면 덜 굴려 다시 찍습니다\n"
-            "  직접 스크롤 모드      천천히 스크롤하면 멈출 때마다 자동으로 붙입니다\n"
+            "  직접 스크롤 모드      천천히 스크롤하면 내려가는 대로 자동으로 붙입니다\n"
             "                       Space 한 장 추가 · Enter 완료 · Esc 취소"
             % (CONFIG.hotkey("pin_clipboard") or "(없음)",
                CONFIG.hotkey("pins_hide") or "(없음)",

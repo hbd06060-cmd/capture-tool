@@ -1,18 +1,20 @@
 # -*- coding: utf-8 -*-
 """스크롤 캡처 — 창을 아래로 굴리며 여러 장을 찍어 하나로 이어붙인다.
 
-v1.10 에서 달라진 점
-  * 한 장 찍을 때마다 바로 맞춰 본다 (다 찍고 나서 실패를 알던 문제).
-  * 휠을 몇 칸 굴릴지 고정하지 않는다. 한 번 굴려서 실제로 몇 픽셀
-    내려가는지 재고, 영역 높이의 절반 정도만 내려가도록 칸 수를 맞춘다.
-    (선택 영역이 작을 때 한 번에 너무 많이 내려가 겹치는 부분이
-    사라지던 것이 가장 흔한 실패 원인이었다)
+진행 방식
+  * 한 장 찍을 때마다 바로 맞춰 본다 (다 찍고 나서 실패를 알면 늦다).
+  * 한 번 굴려서 실제로 몇 픽셀 내려가는지 재고, 영역 높이의 절반
+    정도만 내려가도록 휠 칸 수를 맞춘다. 영역이 낮아 한 칸도 많으면
+    반 칸·반의반 칸씩 굴린다.
+  * 화면이 그대로면 곧바로 끝내지 않는다. 늦게 반응하는 창일 수 있으니
+    기다렸다 다시 보고, 한 번 더 굴려 보고 나서야 바닥으로 판단한다.
   * 안 맞으면 되돌려서 덜 굴려 다시 찍는다. 그래도 안 되면 지금까지
     찍은 것은 살려 둔 채 '직접 스크롤' 로 넘어간다.
-  * 휠이 먹지 않는 창은 ↓ 키로 대신 내려 본다.
-  * 직접 스크롤 모드에서는 화면이 멈출 때마다 알아서 한 장씩 붙인다.
+  * 가운데에서 휠이 먹지 않으면 영역 안 다른 자리에서도 굴려 보고,
+    그래도 안 되면 ↓ 키로 내려 본다.
+  * 직접 스크롤 모드에서는 움직이는 도중에도 알아서 이어붙인다.
 """
-from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
@@ -23,10 +25,16 @@ from config import CONFIG
 
 SETTLE_INTERVAL = 70      # 화면이 멈췄는지 확인하는 간격(ms)
 SETTLE_TRIES = 9
-POLL_INTERVAL = 180       # 직접 스크롤 모드에서 화면을 살피는 간격(ms)
+POLL_INTERVAL = 100       # 직접 스크롤 모드에서 화면을 살피는 간격(ms)
 TARGET_FILL = 0.5         # 한 번에 영역 높이의 이만큼만 내려가게 한다
 GUESS_PX_PER_CLICK = 100  # 처음 한 번은 휠 한 칸에 이 정도(논리 픽셀)로 짐작
-KEY_PRESSES_PER_STEP = 3  # 휠 대신 ↓ 키를 쓸 때 한 단계에 누를 횟수
+FIRST_CLICKS = 3          # 폭을 모르는 첫 번에는 이보다 많이 굴리지 않는다
+MAX_CLICKS = 12           # 조금씩 내려가는 창(엑셀 등)에서 한 번에 굴릴 한도
+MIN_CLICKS = 0.25         # 한 칸이 너무 클 때 쪼개는 한도
+KEY_PRESSES_PER_STEP = 4  # 휠 대신 ↓ 키를 쓸 때 '한 칸' 에 누를 횟수
+MAX_FAILS = 8             # 연달아 이만큼 안 맞으면 자동을 포기한다
+# 가운데가 스크롤되지 않는 자리일 때 대신 굴려 볼 곳 (영역 안 비율)
+OTHER_SPOTS = ((0.75, 0.5), (0.25, 0.5), (0.5, 0.8))
 PREVIEW_W = 96
 PREVIEW_H = 124
 RAW_KEEP = 80             # 진단용으로 남겨 둘 낱장 수
@@ -190,7 +198,7 @@ class ProgressPanel(QWidget):
         if self.message:
             guide = self.message
         elif self.manual:
-            guide = ("천천히 스크롤하세요. 화면이 멈출 때마다 알아서 붙입니다.\n"
+            guide = ("천천히 스크롤하세요. 내려가는 대로 알아서 붙입니다.\n"
                      "다 내렸으면 Enter.")
         else:
             guide = "자동으로 내려가는 중입니다. Esc 를 누르면 멈춥니다."
@@ -245,26 +253,34 @@ class ScrollCapture(QObject):
         self._settle_tries = 0
         self._settle_cb = None
         self.panel = None
-        self.limit = max(2, int(CONFIG["scroll_frame_limit"] or 60))
+        self.limit = max(2, int(CONFIG["scroll_max_shots"] or 200))
         self.delay = max(80, int(CONFIG["scroll_delay_ms"]))
-        self.max_clicks = max(1, int(CONFIG["scroll_step"]))
-        self.clicks = 1
+        self.clicks = 1                  # 한 번에 굴릴 휠 칸 수 (소수 가능)
+        self.per_click = 0.0             # 한 칸에 내려가는 픽셀 (재서 안다)
         self.method = "wheel"            # wheel | keys
-        self._tried_keys = False
+        self._rolled = 0.0               # 마지막으로 붙인 뒤 굴린 칸 수
+        self._whole_only = False         # 한 칸보다 잘게는 못 굴리는 창
+        self._spots = []
         self._fail_streak = 0
-        self._same_confirmed = False
+        self._same_streak = 0
+        self._mismatch = None            # 직전에 안 맞은 장의 지문
         self._target_point = None
         self._panel_must_hide = False
         self._attempts = 0
         self._poll_timer = None
         self._poll_last = None
         self._poll_handled = False
+        self._poll_big = 0
         self._esc_timer = None
 
     # ------------------------------------------------------------ 시작
     def start(self):
         center = self.rect.center()
         self._target_point = self.shot.logical_to_physical_point(center)
+        self._spots = [self.shot.logical_to_physical_point(QPoint(
+            self.rect.left() + int(self.rect.width() * fx),
+            self.rect.top() + int(self.rect.height() * fy)))
+            for fx, fy in OTHER_SPOTS]
         self._saved_cursor = winutil.get_cursor_pos()
 
         self.panel = ProgressPanel(self.manual, avoid=self.rect)
@@ -284,17 +300,20 @@ class ScrollCapture(QObject):
             self._panel_must_hide = True
 
         if not self.manual:
-            hwnd = winutil.window_from_point(*self._target_point)
-            if hwnd:
-                winutil.activate_window(hwnd)
-                # 창을 활성화하면 우리 안내판이 뒤로 가므로 다시 올린다
-                QTimer.singleShot(60, self._raise_panel)
+            self._activate_target()
 
         # 대상 창에 입력이 가 있어도 Esc 로 멈출 수 있게 살핀다
         self._esc_timer = QTimer(self)
         self._esc_timer.timeout.connect(self._check_escape)
         self._esc_timer.start(60)
         QTimer.singleShot(180, lambda: self._settle(self._first_frame))
+
+    def _activate_target(self):
+        hwnd = winutil.window_from_point(*self._target_point)
+        if hwnd:
+            winutil.activate_window(hwnd)
+            # 창을 활성화하면 우리 안내판이 뒤로 가므로 다시 올린다
+            QTimer.singleShot(60, self._raise_panel)
 
     def _raise_panel(self):
         if self.panel is not None:
@@ -329,9 +348,9 @@ class ScrollCapture(QObject):
                 self._settle_done(image)
                 return
             # 깜빡이는 커서·움직이는 광고 정도의 차이는 멈춘 것으로 본다
-            sig = stitch.row_signatures(image)
+            sig = stitch.signature(image)
             if self._settle_prev_sig is None:
-                self._settle_prev_sig = stitch.row_signatures(self._settle_prev)
+                self._settle_prev_sig = stitch.signature(self._settle_prev)
             if stitch.similarity(self._settle_prev_sig, sig) >= \
                     stitch.STILL_RATIO:
                 self._settle_done(image)
@@ -383,20 +402,28 @@ class ScrollCapture(QObject):
         self._report(status, shift, image)
         # 처음 칸 수 짐작: 영역 높이의 절반쯤 내려가도록
         guess = GUESS_PX_PER_CLICK * self._dpr(image)
-        self.clicks = max(1, min(self.max_clicks,
-                                 int(image.height() * TARGET_FILL / guess)))
+        self.clicks = self._fit_clicks(
+            min(FIRST_CLICKS, image.height() * TARGET_FILL / guess))
         if self.manual:
             self._start_polling()
             return
         QTimer.singleShot(0, self._next_step)
 
+    def _fit_clicks(self, clicks):
+        """굴릴 수 있는 칸 수로 다듬는다 (한 칸 이상은 정수, 아래는 1/4 단위)."""
+        if clicks >= 1 or self._whole_only:
+            return max(1, min(MAX_CLICKS, int(clicks)))
+        return max(MIN_CLICKS, int(clicks * 4) / 4.0)
+
     def _scroll(self, amount):
-        if amount == 0:
+        if abs(amount) < 0.01:
             return
+        self._rolled += amount
         if self.method == "keys":
             winutil.set_cursor_pos(*self._target_point)
             vk = winutil.VK_DOWN if amount > 0 else winutil.VK_UP
-            winutil.send_key(vk, abs(amount) * KEY_PRESSES_PER_STEP)
+            winutil.send_key(vk, max(1, int(round(
+                abs(amount) * KEY_PRESSES_PER_STEP))))
         else:
             winutil.send_wheel(self._target_point[0], self._target_point[1],
                                amount)
@@ -404,80 +431,150 @@ class ScrollCapture(QObject):
     def _next_step(self):
         if self.cancelled:
             return
-        if len(self.stitcher) >= self.limit:
-            self._finish("최대 %d장까지 찍었습니다." % self.limit)
+        if self._limit_reached():
             return
         self._scroll(self.clicks)
         self._settle(self._got_frame)
+
+    def _limit_reached(self):
+        if len(self.stitcher) >= self.limit:
+            self._finish("최대 %d장까지 찍었습니다." % self.limit)
+            return True
+        if self.stitcher.total_height() >= stitch.MAX_HEIGHT:
+            self._finish("그림이 너무 길어 %d px 에서 멈췄습니다."
+                         % stitch.MAX_HEIGHT)
+            return True
+        return False
 
     def _got_frame(self, image):
         if self.cancelled:
             return
         self._keep_raw(image)
-        status, shift = self.stitcher.add(image)
+        hint = int(round(self.per_click * self._rolled)) or None
+        status, shift = self.stitcher.add(image, hint=hint)
 
         if status == stitch.Stitcher.OK:
-            self._fail_streak = 0
-            self._same_confirmed = False
+            self._fail_streak = self._same_streak = 0
             self._adapt(shift)
+            self._rolled = 0.0
             self._report(status, shift, image)
             QTimer.singleShot(0, self._next_step)
-            return
+        elif status == stitch.Stitcher.SAME:
+            self._on_same()
+        elif status == stitch.Stitcher.BACK:
+            self._on_back(shift)
+        else:
+            self._on_mismatch(image)
 
-        if status == stitch.Stitcher.SAME:
-            if len(self.stitcher) == 1:
-                if self.method == "wheel" and not self._tried_keys:
-                    # 휠이 안 먹는 창 — ↓ 키로 내려 본다
-                    self._tried_keys = True
-                    self.method = "keys"
-                    self.clicks = 1
-                    if self.panel:
-                        self.panel.set_status(1, "휠이 먹지 않아 ↓ 키로 내려 봅니다",
-                                              "idle")
-                    QTimer.singleShot(0, self._next_step)
-                    return
-                self._fail_no_scroll()
-                return
-            if not self._same_confirmed:
-                # 늦게 불러오는 페이지일 수 있으니 잠깐 기다렸다 한 번 더 굴려 본다
-                self._same_confirmed = True
-                QTimer.singleShot(500, self._next_step)
-                return
-            self._finish()
+    def _on_same(self):
+        """화면이 그대로 — 바닥인지, 늦는 것인지, 안 먹는 것인지 가린다."""
+        self._same_streak += 1
+        if self._same_streak == 1:
+            # 반응이 늦는 창일 수 있다. 더 굴리면 한꺼번에 두 번 내려가
+            # 겹치는 부분이 사라지므로, 굴리지 않고 다시 보기만 한다.
+            self._settle(self._got_frame, first_delay=self.delay + 200)
             return
+        if self.clicks < 1:
+            # 한 칸보다 잘게 굴린 신호는 무시하는 창이다
+            self._whole_only = True
+            self.clicks = 1
+            self._same_streak = 0
+            self._next_step()
+            return
+        if len(self.stitcher) == 1:
+            if self._try_elsewhere():
+                return
+            self._fail_no_scroll()
+            return
+        if self._same_streak == 2:
+            # 늦게 불러오는 페이지일 수 있으니 한 번 더 굴려 본다
+            self._scroll(self.clicks)
+            self._settle(self._got_frame, first_delay=self.delay + 500)
+            return
+        self._finish()
 
-        # 안 맞음
+    def _try_elsewhere(self):
+        """한 번도 안 내려갔을 때 — 다른 자리, 그다음엔 ↓ 키."""
+        self._same_streak = 0
+        self._rolled = 0.0
+        if self.method != "wheel":
+            return False
+        if self._spots:
+            self._target_point = self._spots.pop(0)
+            message = "휠이 먹지 않아 다른 자리에서 굴려 봅니다"
+        else:
+            center = self.rect.center()
+            self._target_point = self.shot.logical_to_physical_point(center)
+            self.method = "keys"
+            self.clicks = 1
+            message = "휠이 먹지 않아 ↓ 키로 내려 봅니다"
+        self._activate_target()
+        if self.panel:
+            self.panel.set_status(1, message, "idle")
+        QTimer.singleShot(80, self._next_step)
+        return True
+
+    def _on_back(self, shift):
+        """마지막으로 붙인 곳보다 위에 있다 (되돌리다 더 올라간 경우)."""
         self._fail_streak += 1
+        if self._fail_streak > MAX_FAILS:
+            self._give_up()
+            return
+        self._same_streak = 0
+        self._rolled = shift / self.per_click if self.per_click else 0.0
+        self._next_step()
+
+    def _on_mismatch(self, image):
+        self._fail_streak += 1
+        sig = stitch.signature(image)
+        if self._fail_streak == 1:
+            # 아직 움직이거나 그려지는 중이었을 수 있다 — 그대로 다시 본다
+            self._mismatch = sig
+            self._settle(self._got_frame, first_delay=300)
+            return
+        if self._fail_streak == 2 and stitch.still_except_motion(
+                self.stitcher.last, self._mismatch, sig):
+            # 광고·동영상만 움직일 뿐 화면은 그대로다 (바닥)
+            self._fail_streak = 0
+            self._same_streak = max(1, self._same_streak)
+            self._on_same()
+            return
+        self._same_streak = 0
         if self.panel:
             self.panel.set_status(len(self.stitcher),
                                   "겹치는 부분을 못 찾아 덜 굴려서 다시 찍습니다",
                                   "bad")
-        if self.clicks > 1:
-            back = self.clicks
-            self.clicks = max(1, self.clicks // 2)
+        smallest = 1 if self._whole_only or self.method == "keys" \
+            else MIN_CLICKS
+        if self.clicks <= smallest or self._fail_streak > MAX_FAILS:
+            self._give_up()
+            return
+        back = self._rolled
+        self.clicks = max(smallest, self._fit_clicks(self.clicks / 2.0))
+        if back > 0:
             self._scroll(-back)
-            self._settle(lambda _img: self._next_step())
-            return
-        if self._fail_streak <= 2:
-            # 화면이 아직 움직이는 중이었을 수 있다 — 굴리지 않고 다시 본다
-            self._settle(self._got_frame, first_delay=400)
-            return
-        # 자동으로는 어려운 화면 — 한 칸 되돌린 뒤 직접 스크롤로 넘긴다
-        self._scroll(-1)
+        self._settle(lambda _img: self._after_rewind())
+
+    def _after_rewind(self):
+        self._rolled = 0.0
+        self._next_step()
+
+    def _give_up(self):
+        """자동으로는 어려운 화면 — 되돌린 뒤 직접 스크롤로 넘긴다."""
+        if self._rolled > 0:
+            self._scroll(-self._rolled)
         self._settle(lambda _img: self._switch_to_manual(
             "자동으로 맞추기 어려운 화면입니다. 직접 천천히 스크롤해 주세요 "
             "(찍은 것은 그대로 있습니다)"))
 
     def _adapt(self, shift):
         """실제로 내려간 폭을 보고 다음에 굴릴 칸 수를 정한다."""
-        if not shift or self.clicks <= 0:
+        if self._rolled <= 0:
             return
-        per_click = shift / float(self.clicks)
-        if per_click <= 0:
-            return
-        usable = self.stitcher.usable_height()
-        wanted = int(usable * TARGET_FILL / per_click)
-        self.clicks = max(1, min(self.max_clicks, wanted))
+        self.per_click = shift / float(self._rolled)
+        wanted = self.stitcher.usable_height() * TARGET_FILL / self.per_click
+        # 바닥 근처에서는 조금만 내려가므로 갑자기 많이 늘리지는 않는다
+        self.clicks = self._fit_clicks(min(wanted, self.clicks * 2))
 
     # ------------------------------------------------------------ 수동
     def _switch_to_manual(self, message):
@@ -487,6 +584,7 @@ class ScrollCapture(QObject):
         if self.panel is not None:
             self.panel.set_manual(True, message)
             self.panel.raise_()
+            self.panel.activateWindow()      # Enter·Space 를 받을 수 있게
         self._start_polling()
 
     def _start_polling(self):
@@ -500,20 +598,35 @@ class ScrollCapture(QObject):
         self._poll_timer.start(POLL_INTERVAL)
 
     def _poll(self):
-        """직접 스크롤 — 화면이 멈추면 알아서 한 장 붙인다."""
+        """직접 스크롤 — 움직이는 도중에도 겹침이 사라지기 전에 붙인다.
+
+        예전에는 화면이 완전히 멈춰야만 찍었다. 그래서 쭉 내리면 겹치는
+        부분을 놓쳤고, 광고가 움직이는 페이지에서는 한 장도 안 붙었다.
+        """
         if self.cancelled:
             return
         image = capture.grab_region(self.rect)
         if image.isNull():
             return
-        if self._poll_last is None or not _same(self._poll_last, image):
-            self._poll_last = image
-            self._poll_handled = False
+        if self._poll_last is not None and _same(self._poll_last, image):
+            if self._poll_handled:
+                return
+            still = True
+        else:
+            still = False
+        self._poll_last = image
+        self._poll_handled = still         # 멈춘 화면은 한 번만 본다
+        status, shift, sig = self.stitcher.compare(image)
+        if status == stitch.Stitcher.OK and not still:
+            # 조금 내려간 것은 더 내려가거나 멈출 때까지 기다린다.
+            # 같은 폭이 두 번 이어지면 (광고만 움직일 뿐) 멈춘 것이다.
+            if shift < image.height() * 0.3 and shift != self._poll_big:
+                self._poll_big = shift
+                return
+        elif status == stitch.Stitcher.FAIL and not still:
             return
-        if self._poll_handled:
-            return
-        self._poll_handled = True           # 멈춘 화면은 한 번만 본다
-        self._try_manual(image, quiet_same=True)
+        self._poll_big = 0
+        self._accept_manual(image, status, shift, sig, quiet_same=True)
 
     def _manual_shot(self):
         if self.cancelled:
@@ -536,19 +649,30 @@ class ScrollCapture(QObject):
         self._try_manual(image, quiet_same=False)
 
     def _try_manual(self, image, quiet_same):
-        if len(self.stitcher) >= self.limit:
-            self._finish("최대 %d장까지 찍었습니다." % self.limit)
+        status, shift, sig = self.stitcher.compare(image)
+        self._accept_manual(image, status, shift, sig, quiet_same)
+
+    def _accept_manual(self, image, status, shift, sig, quiet_same):
+        if self._limit_reached():
             return
-        self._keep_raw(image)
-        status, shift = self.stitcher.add(image)
-        if status in (stitch.Stitcher.FIRST, stitch.Stitcher.OK):
+        kind = stitch.Stitcher
+        if status not in (kind.SAME, kind.BACK) or not quiet_same:
+            self._keep_raw(image)
+        self.stitcher.commit(image, status, shift, sig)
+        if status in (kind.FIRST, kind.OK):
             self._report(status, shift, image)
-        elif status == stitch.Stitcher.SAME:
-            if not quiet_same and self.panel:
+        elif self.panel is None:
+            return
+        elif status == kind.SAME:
+            if not quiet_same:
                 self.panel.set_status(len(self.stitcher),
                                       "화면이 그대로입니다 · 조금 내린 뒤 다시",
                                       "idle")
-        elif self.panel:
+        elif status == kind.BACK:
+            self.panel.set_status(len(self.stitcher),
+                                  "이미 찍은 곳입니다. 아래로 내려 주세요",
+                                  "idle")
+        else:
             self.panel.set_status(
                 len(self.stitcher),
                 "앞 장과 겹치는 부분이 없습니다. 조금 위로 올려 겹치게 해 주세요",
@@ -580,7 +704,8 @@ class ScrollCapture(QObject):
         self.failed.emit(
             "이 창은 자동으로 스크롤되지 않았습니다.\n\n"
             "마우스가 올라가면 스크롤되는 영역인지 확인해 주세요.\n"
-            "그래도 안 되면 '직접 스크롤하며 찍기'를 사용하시면 됩니다.")
+            "관리자 권한으로 실행된 프로그램은 자동으로 굴릴 수 없습니다.\n"
+            "그럴 때는 '직접 스크롤하며 찍기'를 사용하시면 됩니다.")
 
     def _fail(self, message):
         self.cancelled = True

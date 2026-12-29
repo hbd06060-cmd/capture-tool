@@ -10,7 +10,7 @@ APP_NAME = "캡처도구"
 ORG_NAME = "CaptureTool"
 
 # 프로그램 버전 — 여기 한 곳만 고치면 트레이·도움말·진단에 모두 반영된다
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 
 
 DEFAULTS = {
@@ -68,10 +68,11 @@ DEFAULTS = {
     "cleanup_confirmed": False,
     "cleanup_last_run": "",
     # 스크롤 캡처
-    "scroll_step": 3,                     # 한 번에 굴릴 휠 칸 수
+    "scroll_step": 3,                     # (예전 값 — 이제 재서 알아서 정함)
     "scroll_delay_ms": 260,
     "scroll_max_frames": 30,              # (예전 값 — 더 이상 쓰지 않음)
-    "scroll_frame_limit": 60,             # 최대 몇 장까지 찍을지
+    "scroll_frame_limit": 60,             # (예전 값 — 더 이상 쓰지 않음)
+    "scroll_max_shots": 200,              # 최대 몇 장까지 찍을지
     # 업데이트 (새 버전 확인 · 내려받기)
     "update_check_enabled": True,         # 켤 때 주기적으로 새 버전 확인
     "update_auto_download": True,         # 새 버전을 미리 받아 두기
