@@ -216,14 +216,27 @@ def check() -> dict:
     return report
 
 
+_tasks = []
+
+
+def _launch(task):
+    """따로 도는 스레드에서 task._run 을 돌린다.
+
+    창이 먼저 닫혀도 일이 끝날 때까지 붙들고 있는다. 그러지 않으면 엉뚱한
+    스레드에서 지워지면서 프로그램이 죽을 수 있다.
+    """
+    _tasks[:] = [t for t in _tasks if t._thread.is_alive()] + [task]
+    task._thread = threading.Thread(target=task._run, daemon=True)
+    task._thread.start()
+
+
 class CheckTask(QObject):
     """준비 상태 확인도 본 스레드를 막지 않게 별도로 돌린다."""
 
     finished = Signal(object)
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        _launch(self)
 
     def _run(self):
         try:
@@ -284,8 +297,7 @@ class OcrTask(QObject):
         self._thread = None
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        _launch(self)
 
     def cancel(self):
         self._cancelled = True
@@ -324,8 +336,7 @@ class WordsTask(QObject):
         self._thread = None
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        _launch(self)
 
     def cancel(self):
         self._cancelled = True

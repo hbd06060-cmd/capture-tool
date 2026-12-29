@@ -29,6 +29,75 @@ def _log_path():
         return Path(os.environ.get("TEMP", ".")) / "capturetool_error.txt"
 
 
+_trace = None         # 갑자기 꺼졌을 때 마지막 위치가 적힐 파일
+
+
+def _note(text):
+    """실행기록에 한 줄 남긴다."""
+    if _trace is None:
+        return
+    try:
+        import time
+        _trace.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+        _trace.flush()
+    except Exception:
+        pass
+
+
+def _keep_trace():
+    """파이썬 밖에서 죽어도 어디서 죽었는지 남긴다 (자료/실행기록.txt).
+
+    실행기(캡처도구.exe)가 만드는 기록은 다시 켜는 순간 지워져서,
+    문제가 생긴 뒤에는 볼 수가 없다. 그래서 따로 이어 쓴다.
+    """
+    global _trace
+    try:
+        import faulthandler
+        folder = Path(__file__).resolve().parent.parent / "자료"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "실행기록.txt"
+        if path.exists() and path.stat().st_size > 200000:
+            path.write_bytes(path.read_bytes()[-50000:])
+        _trace = open(path, "a", encoding="utf-8", errors="replace")
+        faulthandler.enable(_trace)
+    except Exception:
+        pass
+    try:
+        from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+
+        def heard(kind, _where, text):
+            if kind in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+                _note("Qt: %s" % text)
+            try:
+                sys.stderr.write(text + "\n")
+            except Exception:
+                pass
+        qInstallMessageHandler(heard)
+    except Exception:
+        pass
+
+
+def _leave(code):
+    """할 일을 다 마쳤으니 바로 끝낸다.
+
+    그냥 돌아가면 파이썬과 Qt 가 남은 창·스레드를 아무 순서로나 치우다가
+    죽는 일이 있고, 그러면 실행기가 '예상치 못하게 종료' 창을 띄운다.
+    """
+    if os.name == "nt":
+        try:                 # 복사해 둔 것이 프로그램을 꺼도 남아 있게
+            import ctypes
+            ctypes.windll.ole32.OleFlushClipboard()
+        except Exception:
+            pass
+    _note("정상 종료 (%s)" % code)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    os._exit(int(code or 0))
+
+
 def _install_excepthook():
     def hook(exc_type, exc_value, exc_tb):
         message = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
@@ -52,6 +121,7 @@ def _install_excepthook():
 
 def main():
     _install_excepthook()
+    _keep_trace()
 
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QGuiApplication
@@ -81,6 +151,8 @@ def main():
     guard.listen(SERVER_NAME)
 
     from app import CaptureApp
+    from config import VERSION
+    _note("시작 v%s" % VERSION)
     application = CaptureApp(sys.argv)
 
     # Qt 기본 대화상자를 한국어로
@@ -170,9 +242,11 @@ def main():
         try:
             import updater
             updater.relaunch()
+            _note("새 버전으로 다시 띄움")
         except Exception:
             traceback.print_exc()
-    return code
+            _note(traceback.format_exc())
+    _leave(code)
 
 
 if __name__ == "__main__":

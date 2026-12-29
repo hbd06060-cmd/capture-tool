@@ -549,6 +549,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.autostart_note)
         self.autostart_check.toggled.connect(
             lambda _=False: self._show_autostart_note())
+        self.start_menu_check = QCheckBox(
+            "시작 메뉴에 등록 (윈도우 검색에서 '캡처'로 찾기)", start_box)
+        layout.addWidget(self.start_menu_check)
         self.tray_msg_check = QCheckBox("저장·복사했을 때 알림 보여주기",
                                         start_box)
         layout.addWidget(self.tray_msg_check)
@@ -621,6 +624,7 @@ class SettingsDialog(QDialog):
         self.autostart_check.setChecked(
             winutil.get_autostart("캡처도구") if winutil.IS_WIN
             else bool(CONFIG["autostart"]))
+        self.start_menu_check.setChecked(bool(CONFIG["start_menu"]))
         self._show_autostart_note()
         self.update_check.setChecked(bool(CONFIG.get("update_check_enabled", True)))
         self.update_auto.setChecked(bool(CONFIG.get("update_auto_download", True)))
@@ -814,6 +818,15 @@ class SettingsDialog(QDialog):
         CONFIG["hotkeys"] = {action: edit.text().strip()
                              for action, edit in self.hotkey_edits.items()}
         CONFIG["autostart"] = self.autostart_check.isChecked()
+        wanted = self.start_menu_check.isChecked()
+        if wanted != bool(CONFIG["start_menu"]):
+            CONFIG["start_menu"] = wanted
+            CONFIG["start_menu_target"] = ""
+            if winutil.IS_WIN:
+                import updater
+                launcher = str(updater.program_dir() / "캡처도구.exe")
+                if winutil.set_start_menu(wanted, launcher) and wanted:
+                    CONFIG["start_menu_target"] = launcher
         if winutil.IS_WIN:
             winutil.set_autostart(self.autostart_check.isChecked(), "캡처도구",
                                   winutil.startup_command())

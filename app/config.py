@@ -10,7 +10,7 @@ APP_NAME = "캡처도구"
 ORG_NAME = "CaptureTool"
 
 # 프로그램 버전 — 여기 한 곳만 고치면 트레이·도움말·진단에 모두 반영된다
-VERSION = "1.13.2"
+VERSION = "1.13.3"
 
 
 DEFAULTS = {
@@ -85,6 +85,8 @@ DEFAULTS = {
     "update_manifest": "버전정보.json",
     # 기타
     "autostart": False,
+    "start_menu": True,          # 시작 메뉴에 등록 (윈도우 검색에 나오게)
+    "start_menu_target": "",     # 마지막으로 등록한 실행 파일
     "show_tray_message": True,
     "ocr_language": "",                   # 비우면 시스템 기본
     # 단축키

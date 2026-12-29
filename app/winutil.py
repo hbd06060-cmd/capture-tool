@@ -3,6 +3,7 @@
 
 Linux 등 다른 OS에서는 안전하게 비활성화되어 개발/검증용으로 import 가능하다.
 """
+import os
 import sys
 import ctypes
 
@@ -894,4 +895,139 @@ def get_autostart(name):
             winreg.QueryValueEx(key, name)
         return True
     except Exception:
+        return False
+
+
+# --------------------------------------------- 시작 메뉴 등록 (윈도우 검색)
+APP_ID = "CaptureTool.App"
+
+
+def set_app_id():
+    """작업표시줄에서 '파이썬'이 아니라 캡처도구로 묶이게 한다."""
+    if not IS_WIN:
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            ctypes.c_wchar_p(APP_ID))
+    except Exception:
+        pass
+
+
+def start_menu_link(name="캡처도구"):
+    """시작 메뉴 바로가기가 놓일 경로. 알 수 없으면 빈 글자."""
+    if not IS_WIN:
+        return ""
+    folder = ""
+    try:
+        import winreg
+        with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+                r"\User Shell Folders") as key:
+            folder = os.path.expandvars(winreg.QueryValueEx(key,
+                                                            "Programs")[0])
+    except Exception:
+        pass
+    if not folder or not os.path.isdir(folder):
+        folder = os.path.join(os.environ.get("APPDATA", ""), "Microsoft",
+                              "Windows", "Start Menu", "Programs")
+    return os.path.join(folder, name + ".lnk") if os.path.isdir(folder) \
+        else ""
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16),
+                ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+    def __init__(self, text):
+        import uuid
+        super().__init__()
+        ctypes.memmove(ctypes.byref(self), uuid.UUID(text).bytes_le, 16)
+
+
+class _PropertyKey(ctypes.Structure):
+    _fields_ = [("group", _GUID), ("number", ctypes.c_uint32)]
+
+
+class _TextValue(ctypes.Structure):           # PROPVARIANT (글자)
+    _fields_ = [("kind", ctypes.c_uint16), ("pad", ctypes.c_uint16 * 3),
+                ("text", ctypes.c_wchar_p), ("rest", ctypes.c_void_p)]
+
+
+def _com(pointer, index, *args):
+    """COM 객체의 index 번째 함수를 부른다. 실패하면 OSError."""
+    table = ctypes.cast(pointer,
+                        ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    kinds = [type(arg) for arg in args]
+    call = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
+                              *kinds)(table[index])
+    result = call(pointer, *args)
+    if result < 0:
+        raise OSError("COM 0x%08x" % (result & 0xffffffff))
+    return result
+
+
+def make_shortcut(path, target, folder="", about=""):
+    """바로가기(.lnk)를 만든다. 성공하면 True."""
+    if not IS_WIN or not path:
+        return False
+    ole = ctypes.windll.ole32
+    word, ref = ctypes.c_wchar_p, ctypes.c_void_p
+    held = []
+
+    def ask(owner, name):
+        found = ctypes.c_void_p()
+        guid = _GUID(name)
+        _com(owner, 0, ref(ctypes.addressof(guid)),
+             ref(ctypes.addressof(found)))
+        held.append(found)
+        return found
+    try:
+        ole.CoInitialize(None)                 # Qt 가 이미 했으면 그대로
+        link = ctypes.c_void_p()
+        shell = _GUID("00021401-0000-0000-C000-000000000046")
+        kind = _GUID("000214F9-0000-0000-C000-000000000046")
+        if ole.CoCreateInstance(ctypes.byref(shell), None, 1,
+                                ctypes.byref(kind), ctypes.byref(link)) != 0:
+            return False
+        held.append(link)
+        _com(link, 20, word(target))
+        _com(link, 9, word(folder or os.path.dirname(target)))
+        _com(link, 17, word(target), ctypes.c_int(0))
+        _com(link, 7, word(about))
+        try:                                   # 작업표시줄 고정이 되게
+            store = ask(link, "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")
+            key = _PropertyKey(_GUID("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+                               5)
+            value = _TextValue(kind=31, text=APP_ID)
+            _com(store, 6, ref(ctypes.addressof(key)),
+                 ref(ctypes.addressof(value)))
+            _com(store, 7)
+        except OSError:
+            pass
+        _com(ask(link, "0000010B-0000-0000-C000-000000000046"), 6,
+             word(path), ctypes.c_int(1))
+        return os.path.isfile(path)
+    except Exception:
+        return False
+    finally:
+        for pointer in reversed(held):
+            try:
+                _com(pointer, 2)
+            except Exception:
+                pass
+
+
+def set_start_menu(enabled, target, name="캡처도구"):
+    """시작 메뉴에 넣거나 뺀다. 성공하면 True."""
+    path = start_menu_link(name)
+    if not path:
+        return False
+    if enabled:
+        return make_shortcut(path, target, about="화면 캡처 · 편집 · 핀 고정")
+    try:
+        if os.path.exists(path):
+            os.unlink(path)
+        return True
+    except OSError:
         return False
