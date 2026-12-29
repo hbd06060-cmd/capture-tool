@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
 import capture
 import stitch
+import theme
 import winutil
 from config import CONFIG
 
@@ -55,9 +56,9 @@ class ProgressPanel(QWidget):
     manualShot = Signal()
     manualDone = Signal()
 
-    GOOD = QColor(76, 200, 120)
-    BAD = QColor(240, 96, 96)
-    IDLE = QColor(150, 160, 176)
+    GOOD = theme.color("good")
+    BAD = theme.color("bad")
+    IDLE = theme.color("sub")
 
     def __init__(self, manual=False, avoid=None, parent=None):
         super().__init__(parent)
@@ -81,10 +82,11 @@ class ProgressPanel(QWidget):
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        style = ("QPushButton { color: #eef2f8; background: rgba(255,255,255,26);"
-                 " border: 1px solid rgba(255,255,255,50); border-radius: 5px;"
+        style = theme.css(
+                 "QPushButton { color: @text; background: @raised;"
+                 " border: 1px solid @line; border-radius: 8px;"
                  " padding: 4px 10px; font-size: 12px; }"
-                 "QPushButton:hover { background: rgba(255,255,255,52); }")
+                 "QPushButton:hover { color: @accent; border-color: @accent; }")
         self.done_btn = QPushButton("완료", holder)
         self.shot_btn = QPushButton("한 장 추가 (Space)", holder)
         self.cancel_btn = QPushButton("취소 (Esc)", holder)
@@ -172,7 +174,7 @@ class ProgressPanel(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
-        painter.setBrush(QColor(16, 18, 23, 238))
+        painter.setBrush(theme.color("bg", 238))
         painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
 
         text_w = self.width() - PREVIEW_W - 44
@@ -185,7 +187,7 @@ class ProgressPanel(QWidget):
         title.setPointSize(11)
         title.setBold(True)
         painter.setFont(title)
-        painter.setPen(QColor(240, 244, 250))
+        painter.setPen(theme.color("text"))
         head = ("직접 스크롤 캡처 · %d장" if self.manual
                 else "스크롤 캡처 · %d장") % self.count
         painter.drawText(QRect(36, 12, text_w - 20, 26),
@@ -194,7 +196,7 @@ class ProgressPanel(QWidget):
         small = QFont()
         small.setPointSize(9)
         painter.setFont(small)
-        painter.setPen(color if self.message else QColor(170, 180, 196))
+        painter.setPen(color if self.message else theme.color("sub"))
         if self.message:
             guide = self.message
         elif self.manual:

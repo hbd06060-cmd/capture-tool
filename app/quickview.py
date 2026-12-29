@@ -16,22 +16,23 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QGuiApplication, QImage,
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
 import saver
+import theme
 
 THUMB_W = 250
 THUMB_H = 150
 PAD = 10
 
-_STYLE = """
+_STYLE = theme.css("""
 QPushButton {
-    color: #eef2f8; background: rgba(255,255,255,22);
-    border: 1px solid rgba(255,255,255,40); border-radius: 5px;
+    color: @text; background: @raised;
+    border: 1px solid @line; border-radius: 8px;
     padding: 4px 0px; font-size: 12px;
 }
-QPushButton:hover { background: rgba(255,255,255,50); }
+QPushButton:hover { color: @accent; border-color: @accent; }
 QPushButton#close { border: none; background: transparent; font-size: 14px;
-                    color: #aab2c0; padding: 0px; }
-QPushButton#close:hover { color: #ffffff; }
-"""
+                    color: @sub; padding: 0px; }
+QPushButton#close:hover { color: @text; }
+""")
 
 
 class QuickView(QWidget):
@@ -135,13 +136,13 @@ class QuickView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
-        painter.setBrush(QColor(22, 24, 29, 240))
+        painter.setBrush(theme.color("bg", 240))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
                                 10, 10)
         font = QFont()
         font.setPointSize(9)
         painter.setFont(font)
-        painter.setPen(QColor(170, 180, 196))
+        painter.setPen(theme.color("sub"))
         head = self.note or ("저장됨" if self.saved_path else "캡처됨")
         painter.drawText(QRect(PAD + 2, 6, self.width() - 50, 20),
                          Qt.AlignLeft | Qt.AlignVCenter,

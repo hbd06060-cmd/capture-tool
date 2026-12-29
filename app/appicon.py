@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """프로그램 아이콘을 코드로 그린다 (외부 파일 불필요)."""
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QIcon, QLinearGradient, QPainter, QPen, QPixmap
+
+import theme
 
 
 def _draw(size: int) -> QPixmap:
@@ -11,8 +13,8 @@ def _draw(size: int) -> QPixmap:
     painter.setRenderHint(QPainter.Antialiasing, True)
 
     gradient = QLinearGradient(0, 0, size, size)
-    gradient.setColorAt(0.0, QColor("#3b82f6"))
-    gradient.setColorAt(1.0, QColor("#1d4ed8"))
+    gradient.setColorAt(0.0, theme.color("raised"))
+    gradient.setColorAt(1.0, theme.color("bg"))
     painter.setPen(Qt.NoPen)
     painter.setBrush(gradient)
     radius = size * 0.22
@@ -21,7 +23,7 @@ def _draw(size: int) -> QPixmap:
     # 캡처 프레임 모서리
     margin = size * 0.24
     arm = size * 0.15
-    pen = QPen(QColor(255, 255, 255), max(1.6, size * 0.075))
+    pen = QPen(theme.color("accent"), max(1.6, size * 0.075))
     pen.setCapStyle(Qt.RoundCap)
     painter.setPen(pen)
     left, top = margin, margin
@@ -36,7 +38,7 @@ def _draw(size: int) -> QPixmap:
     painter.drawLine(right, bottom, right, bottom - arm)
 
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#ef4444"))
+    painter.setBrush(theme.color("accent"))
     dot = size * 0.13
     painter.drawEllipse(QRectF(size / 2 - dot / 2, size / 2 - dot / 2, dot, dot))
     painter.end()

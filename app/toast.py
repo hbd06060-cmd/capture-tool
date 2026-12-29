@@ -8,6 +8,8 @@ from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+import theme
+
 _current = None
 
 
@@ -36,7 +38,7 @@ class Toast(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
-        painter.setBrush(QColor(20, 22, 27, 235))
+        painter.setBrush(theme.color("bg", 235))
         painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
         x = 14
         if self.swatch is not None:
@@ -46,7 +48,7 @@ class Toast(QWidget):
             painter.drawRoundedRect(QRect(x, 8, side, side), 3, 3)
             x += side + 8
         painter.setFont(self.font)
-        painter.setPen(QColor(240, 244, 250))
+        painter.setPen(theme.color("text"))
         painter.drawText(QRect(x, 0, self.width() - x - 10, self.height()),
                          Qt.AlignLeft | Qt.AlignVCenter, self.text)
         painter.end()

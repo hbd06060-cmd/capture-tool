@@ -7,6 +7,7 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QToolTip, QWidget)
 
 import regions
+import theme
 import winutil
 from capture import ScreenShot
 from config import CONFIG
@@ -89,25 +90,28 @@ STEP_NAMES = regions.NAMES
 HINT_FADE_MS = 4000
 HINT_FADED = 0.34
 
-_BAR_STYLE = """
+_BAR_STYLE = theme.css("""
 QWidget#actionbar {
-    background: rgba(32, 34, 38, 235);
-    border: 1px solid rgba(255,255,255,40);
-    border-radius: 8px;
+    background: @surface;
+    border: 1px solid @line;
+    border-radius: 12px;
 }
 QPushButton {
-    color: #f2f3f5;
+    color: @text;
     background: transparent;
     border: none;
     padding: 7px 11px;
     font-size: 13px;
-    border-radius: 6px;
+    border-radius: 8px;
+    font-weight: 400;
 }
-QPushButton:hover { background: rgba(255,255,255,32); }
-QPushButton:pressed { background: rgba(255,255,255,60); }
-QPushButton#primary { color: #7cc4ff; font-weight: 600; }
-QPushButton#cancel { color: #ff9a9a; }
-"""
+QPushButton:hover { background: @raised; }
+QPushButton:pressed { background: @hover; }
+QPushButton#primary { color: @on_accent; background: @accent;
+                      font-weight: 600; }
+QPushButton#primary:hover { background: @accent_hover; }
+QPushButton#cancel { color: @bad; }
+""")
 
 
 class SelectionOverlay(QWidget):
@@ -257,10 +261,10 @@ class SelectionOverlay(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 50), 1))
-        painter.setBrush(QColor(16, 18, 23, 232))
+        painter.setBrush(theme.color("bg", 232))
         painter.drawRoundedRect(box, 9, 9)
         painter.setFont(font)
-        painter.setPen(QColor(240, 244, 250))
+        painter.setPen(theme.color("text"))
         painter.drawText(box, Qt.AlignCenter, self._message)
         painter.restore()
 
@@ -650,19 +654,19 @@ class SelectionOverlay(QWidget):
         if sel.isEmpty() and self._ruler and not self._dragging:
             self._draw_ruler(painter)
         elif sel.isEmpty() and self._hover_rect is not None:
-            painter.setPen(QPen(QColor(90, 170, 255, 220), 2))
+            painter.setPen(QPen(theme.color("accent", 220), 2))
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._hover_rect.adjusted(0, 0, -1, -1))
             self._draw_level_chip(painter, self._hover_rect)
 
         # 4. 선택 테두리 + 조절점
         if not sel.isEmpty():
-            painter.setPen(QPen(QColor(60, 150, 255), 2))
+            painter.setPen(QPen(theme.color("accent"), 2))
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(sel.adjusted(0, 0, -1, -1))
             if self._finished_selection:
                 painter.setPen(QPen(QColor(255, 255, 255), 1))
-                painter.setBrush(QColor(60, 150, 255))
+                painter.setBrush(theme.color("accent"))
                 for point in self._handle_points(sel).values():
                     painter.drawRect(QRect(point.x() - HANDLE // 2,
                                            point.y() - HANDLE // 2,
@@ -752,7 +756,7 @@ class SelectionOverlay(QWidget):
         painter.setOpacity(self._hint_opacity)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setPen(QPen(QColor(255, 255, 255, 34), 1))
-        painter.setBrush(QColor(16, 18, 23, 224))
+        painter.setBrush(theme.color("bg", 224))
         painter.drawRoundedRect(box, 11, 11)
 
         pad = 16
@@ -766,11 +770,11 @@ class SelectionOverlay(QWidget):
                 painter.setBrush(QColor(255, 255, 255, 26))
                 painter.drawRoundedRect(cap, 4, 4)
                 painter.setFont(cap_font)
-                painter.setPen(QColor(238, 242, 250))
+                painter.setPen(theme.color("text"))
                 painter.drawText(cap, Qt.AlignCenter, key)
                 x += key_w + 5
             painter.setFont(desc_font)
-            painter.setPen(QColor(184, 192, 208))
+            painter.setPen(theme.color("sub"))
             painter.drawText(QRect(box.left() + pad + keys_w + 14, y,
                                    box.width(), row_h),
                              Qt.AlignLeft | Qt.AlignVCenter, text)
@@ -822,9 +826,9 @@ class SelectionOverlay(QWidget):
             y = rect.top() + 5
         x = max(2, min(x, self.width() - width - 2))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(30, 110, 220, 235))
+        painter.setBrush(theme.color("accent", 240))
         painter.drawRoundedRect(QRect(x, y, width, height), 4, 4)
-        painter.setPen(QColor(255, 255, 255))
+        painter.setPen(theme.color("on_accent"))
         painter.drawText(QRect(x, y, width, height), Qt.AlignCenter, text)
 
     def _draw_size_label(self, painter, sel):
@@ -868,7 +872,7 @@ class SelectionOverlay(QWidget):
         if box.bottom() > self.height() - 4:
             box.moveTop(pos.y() - box.height() - 18)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(15, 16, 20, 235))
+        painter.setBrush(theme.color("bg", 235))
         painter.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 6, 6)
         view = QRect(box.x(), box.y(), view_w, view_h)
         painter.save()
@@ -876,7 +880,7 @@ class SelectionOverlay(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
         painter.drawImage(view, patch)
         painter.restore()
-        painter.setPen(QPen(QColor(80, 200, 255, 200), 1))
+        painter.setPen(QPen(theme.color("accent", 200), 1))
         painter.drawLine(view.center().x(), view.top(),
                          view.center().x(), view.bottom())
         painter.drawLine(view.left(), view.center().y(),
@@ -889,14 +893,14 @@ class SelectionOverlay(QWidget):
         font = QFont()
         font.setPointSize(8)
         painter.setFont(font)
-        painter.setPen(QColor(225, 228, 235))
+        painter.setPen(theme.color("sub"))
         painter.drawText(QRect(box.x(), view.bottom() + 2, view_w, 16),
                          Qt.AlignCenter, label)
         if color is not None:
             painter.setPen(Qt.NoPen)
             painter.setBrush(color)
             painter.drawRect(QRect(box.x() + 2, view.bottom() + 21, 10, 10))
-            painter.setPen(QColor(225, 228, 235))
+            painter.setPen(theme.color("sub"))
             painter.drawText(QRect(box.x() + 14, view.bottom() + 18, view_w - 14, 16),
                              Qt.AlignLeft | Qt.AlignVCenter,
                              "%s  ·  C 복사" % color.name().upper())

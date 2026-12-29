@@ -8,12 +8,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+import theme
 import winutil
 from config import CONFIG, HOTKEY_LABELS
 
-OK_STYLE = "color: #2e7d32;"
-WARN_STYLE = "color: #c62828; font-weight: 600;"
-MOVED_STYLE = "color: #ef6c00;"
+OK_STYLE = theme.css("color: @good;")
+WARN_STYLE = theme.css("color: @bad; font-weight: 600;")
+MOVED_STYLE = theme.css("color: @warn;")
 
 # 사용자가 바로 골라 볼 만한 여벌 조합
 SPARE_KEYS = ["Ctrl+Shift+F1", "Ctrl+Shift+F2", "Ctrl+Shift+F3",
@@ -41,7 +42,7 @@ class HotkeyDoctor(QDialog):
             "비어 있는 조합을 찾아서 바로 적용합니다.", self)
         intro.setTextFormat(Qt.RichText)
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #444;")
+        intro.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(intro)
 
         area = QScrollArea(self)
@@ -54,7 +55,7 @@ class HotkeyDoctor(QDialog):
 
         self.summary = QLabel("", self)
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("color: #555;")
+        self.summary.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(self.summary)
 
         row = QHBoxLayout()
@@ -129,7 +130,7 @@ class HotkeyDoctor(QDialog):
             kind, code = self._check(action)
             if kind == "none":
                 state_label.setText("단축키가 정해져 있지 않습니다")
-                state_label.setStyleSheet("color: #888;")
+                state_label.setStyleSheet(theme.css("color: @hint;"))
                 button.setEnabled(True)
             elif kind == "ok":
                 state_label.setText("정상 — 잘 잡혀 있습니다")
@@ -147,7 +148,7 @@ class HotkeyDoctor(QDialog):
                 blocked += 1
             else:
                 state_label.setText("확인할 수 없습니다 (Windows 전용)")
-                state_label.setStyleSheet("color: #888;")
+                state_label.setStyleSheet(theme.css("color: @hint;"))
                 button.setEnabled(False)
 
         if blocked:

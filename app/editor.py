@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 import imageops
 import saver
 import sharp
+import theme
 from config import CONFIG
 from shapes import Shape
 
@@ -265,14 +266,14 @@ class Canvas(QWidget):
         if self._current is not None:
             self._current.draw(painter)
         if self._drag_rect is not None:
-            pen = QPen(QColor("#1e88e5"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
+            pen = QPen(theme.color("accent_deep"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._drag_rect)
         if self.tool == "crop" and self.crop_rect is not None:
             self._paint_crop(painter)
         if self._selected is not None:
-            pen = QPen(QColor("#1e88e5"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
+            pen = QPen(theme.color("accent_deep"), max(1.0, 1.5 / self.zoom), Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._selected.bounds())
@@ -294,7 +295,7 @@ class Canvas(QWidget):
             return
         size = self._handle_size()
         half = size / 2.0
-        painter.setPen(QPen(QColor("#1e88e5"), max(1.0, 1.2 / self.zoom)))
+        painter.setPen(QPen(theme.color("accent_deep"), max(1.0, 1.2 / self.zoom)))
         painter.setBrush(QColor("#ffffff"))
         for point in spots.values():
             painter.drawRect(QRectF(point.x() - half, point.y() - half,
@@ -321,7 +322,7 @@ class Canvas(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(rect)
         size = self.CROP_HANDLE / max(0.2, self.zoom)
-        painter.setPen(QPen(QColor("#1e88e5"), max(1.0, 1.0 / self.zoom)))
+        painter.setPen(QPen(theme.color("accent_deep"), max(1.0, 1.0 / self.zoom)))
         painter.setBrush(QColor("#ffffff"))
         for point in self._crop_points(rect).values():
             painter.drawRect(QRectF(point.x() - size / 2, point.y() - size / 2,
@@ -910,7 +911,7 @@ class Canvas(QWidget):
         decoration = "underline" if self.text_underline else "none"
         box.setStyleSheet(
             "QPlainTextEdit { background: rgba(255,255,255,238);"
-            " border: 1px dashed #1e88e5; padding: 3px; color: %s;"
+            " border: 1px dashed #00b377; padding: 3px; color: %s;"
             " font-size: %dpx; font-weight: %s; font-style: %s;"
             " text-decoration: %s; }"
             % (self.color.name(), pixels, weight, style, decoration))
@@ -1002,7 +1003,7 @@ class EditorWindow(QMainWindow):
         self.scroll.setWidget(self.canvas)
         self.canvas.scroll_area = self.scroll      # 손 도구·확대 기준점용
         self.scroll.setStyleSheet(
-            "QScrollArea { background: #2b2d31; border: none; }")
+            theme.css("QScrollArea { background: @canvas; border: none; }"))
 
         central = QWidget(self)
         column = QVBoxLayout(central)
@@ -1185,7 +1186,11 @@ class EditorWindow(QMainWindow):
             actions.addAction(act)
             return act
 
-        add("저장", "Ctrl+S", self.save, "설정된 폴더에 저장합니다")
+        save_action = add("저장", "Ctrl+S", self.save,
+                          "설정된 폴더에 저장합니다")
+        save_button = actions.widgetForAction(save_action)
+        if save_button is not None:
+            save_button.setObjectName("primary")      # 민트색 주요 버튼
         add("다른 이름으로", "Ctrl+Shift+S", self.save_as, "위치를 골라 저장합니다")
         add("복사", "Ctrl+C", self.copy_to_clipboard, "클립보드로 복사합니다")
         add("핀 고정", "Ctrl+T", self.pin, "화면 위에 항상 띄워 둡니다")
@@ -1279,9 +1284,11 @@ class EditorWindow(QMainWindow):
 
     def _build_crop_bar(self):
         bar = QWidget(self)
+        bar.setObjectName("cropbar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
         bar.setStyleSheet(
-            "QWidget { background: #f2f4f8; border-top: 1px solid #d6dbe4; }"
-            "QSpinBox { background: #ffffff; }")
+            theme.css("QWidget#cropbar { background: @surface;"
+                      " border-top: 1px solid @line; }"))
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(12, 7, 12, 7)
         layout.setSpacing(8)
@@ -1298,11 +1305,11 @@ class EditorWindow(QMainWindow):
         layout.addWidget(QLabel("×", bar))
         layout.addWidget(self.crop_h)
         self.crop_pos = QLabel("", bar)
-        self.crop_pos.setStyleSheet("color: #667; border: none;")
+        self.crop_pos.setStyleSheet(theme.css("color: @sub; border: none;"))
         layout.addWidget(self.crop_pos)
         layout.addStretch(1)
         self.crop_note = QLabel("남길 부분을 드래그하세요", bar)
-        self.crop_note.setStyleSheet("color: #778; border: none;")
+        self.crop_note.setStyleSheet(theme.css("color: @hint; border: none;"))
         layout.addWidget(self.crop_note)
         apply_btn = QPushButton("적용", bar)
         apply_btn.setDefault(True)
@@ -1478,7 +1485,7 @@ class EditorWindow(QMainWindow):
         form.addRow("테두리 선 굵기", line)
         note = QLabel("흰 배경을 캡처했을 때 문서에 붙이면\n"
                       "어디까지가 그림인지 또렷하게 보입니다.", dialog)
-        note.setStyleSheet("color: #666; font-size: 12px;")
+        note.setStyleSheet(theme.css("color: @sub; font-size: 12px;"))
         form.addRow(note)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
                                    parent=dialog)

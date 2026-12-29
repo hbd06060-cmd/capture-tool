@@ -16,6 +16,7 @@ import appicon
 import cleanup
 import recent
 import saver
+import theme
 import winutil
 from capture import ScreenShot
 from config import CONFIG, HOTKEY_LABELS, VERSION
@@ -39,7 +40,7 @@ class OcrResultDialog(QDialog):
         self.resize(620, 460)
         layout = QVBoxLayout(self)
         info = QLabel("인식된 글자입니다. 필요한 부분을 고쳐서 사용하세요.", self)
-        info.setStyleSheet("color: #555;")
+        info.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(info)
         self.text_edit = QPlainTextEdit(self)
         self.text_edit.setPlainText(text)
@@ -58,7 +59,7 @@ class OcrResultDialog(QDialog):
         row.addWidget(close_btn)
         layout.addLayout(row)
         self.status = QLabel("", self)
-        self.status.setStyleSheet("color: #2e7d32;")
+        self.status.setStyleSheet(theme.css("color: @good;"))
         layout.addWidget(self.status)
 
     def _copy(self):
@@ -137,6 +138,7 @@ class CaptureApp(QObject):
         super().__init__()
         winutil.set_dpi_aware()
         self.qt_app = QApplication(argv)
+        theme.apply(self.qt_app)
         self.qt_app.setApplicationName("캡처도구")
         self._load_korean_translation()
         self.qt_app.setQuitOnLastWindowClosed(False)

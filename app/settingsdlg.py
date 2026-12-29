@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QListWidgetItem, QMessageBox, QPushButton,
                                QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
+import theme
 import winutil
 from config import CONFIG, DEFAULTS, HOTKEY_LABELS, default_save_dir
 
@@ -71,7 +72,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("캡처도구 설정")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(620)
         self._build()
         self._load()
 
@@ -124,13 +125,13 @@ class SettingsDialog(QDialog):
         form.addRow("파일 이름", self.pattern_combo)
 
         self.preview_label = QLabel("", save_box)
-        self.preview_label.setStyleSheet("color: #666;")
+        self.preview_label.setStyleSheet(theme.css("color: @sub;"))
         form.addRow("", self.preview_label)
 
         pattern_note = QLabel(
             "%Y 년 · %m 월 · %d 일 · %H 시 · %M 분 · %S 초 · "
             "%W 캡처한 창 이름", save_box)
-        pattern_note.setStyleSheet("color: #888; font-size: 12px;")
+        pattern_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
         pattern_note.setWordWrap(True)
         form.addRow("", pattern_note)
 
@@ -167,7 +168,7 @@ class SettingsDialog(QDialog):
         note = QLabel("※ 위 세 가지는 버튼을 누르지 않고 Enter 로 넘어갔을 때의 "
                       "기본 동작입니다.", after_box)
         note.setWordWrap(True)
-        note.setStyleSheet("color: #666;")
+        note.setStyleSheet(theme.css("color: @sub;"))
         after_layout.addWidget(note)
 
         quick_row = QHBoxLayout()
@@ -208,7 +209,7 @@ class SettingsDialog(QDialog):
         hint_note = QLabel("캡처할 때 화면 구석에 단축키 목록을 보여줍니다. "
                            "캡처 중 F1 을 누르면 켜고 끌 수 있습니다.", hint_box)
         hint_note.setWordWrap(True)
-        hint_note.setStyleSheet("color: #666;")
+        hint_note.setStyleSheet(theme.css("color: @sub;"))
         hint_layout.addRow("", hint_note)
         outer.addWidget(hint_box)
         outer.addStretch(1)
@@ -262,7 +263,7 @@ class SettingsDialog(QDialog):
             "저장 폴더에 직접 넣어 두신 자료는 손대지 않습니다.<br>"
             "· 처음 한 번은 몇 개가 대상인지 알려 드리고 확인을 받습니다.", clean_box)
         warn.setWordWrap(True)
-        warn.setStyleSheet("color: #666;")
+        warn.setStyleSheet(theme.css("color: @sub;"))
         clean_layout.addWidget(warn)
         self.cleanup_preview = QPushButton("지금 대상 확인해 보기", clean_box)
         self.cleanup_preview.clicked.connect(self._preview_cleanup)
@@ -328,7 +329,7 @@ class SettingsDialog(QDialog):
 
         self.hotkey_warning = QLabel("", page)
         self.hotkey_warning.setWordWrap(True)
-        self.hotkey_warning.setStyleSheet("color: #b25b00;")
+        self.hotkey_warning.setStyleSheet(theme.css("color: @warn;"))
         layout.addWidget(self.hotkey_warning)
         layout.addStretch(1)
         return page
@@ -351,7 +352,7 @@ class SettingsDialog(QDialog):
             "표나 서류처럼 테두리가 뚜렷한 화면에서 잘 동작합니다. "
             "사진처럼 경계가 흐릿하면 아무 일도 일어나지 않습니다.", helper_box)
         helper_note.setWordWrap(True)
-        helper_note.setStyleSheet("color: #666;")
+        helper_note.setStyleSheet(theme.css("color: @sub;"))
         helper_layout.addWidget(helper_note)
         layout.addWidget(helper_box)
 
@@ -408,14 +409,14 @@ class SettingsDialog(QDialog):
 
         self.update_note = QLabel("", update_box)
         self.update_note.setWordWrap(True)
-        self.update_note.setStyleSheet("color: #777; font-size: 12px;")
+        self.update_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
         update_layout.addWidget(self.update_note)
         layout.addWidget(update_box)
 
         self.autostart_check = QCheckBox("Windows 시작할 때 자동 실행", page)
         layout.addWidget(self.autostart_check)
         self.autostart_note = QLabel("", page)
-        self.autostart_note.setStyleSheet("color: #777; font-size: 12px;")
+        self.autostart_note.setStyleSheet(theme.css("color: @hint; font-size: 12px;"))
         self.autostart_note.setWordWrap(True)
         self.autostart_note.setIndent(22)
         layout.addWidget(self.autostart_note)
@@ -433,12 +434,12 @@ class SettingsDialog(QDialog):
 
         self.ocr_note = QLabel("", page)
         self.ocr_note.setWordWrap(True)
-        self.ocr_note.setStyleSheet("color: #666;")
+        self.ocr_note.setStyleSheet(theme.css("color: @sub;"))
         layout.addWidget(self.ocr_note)
 
         path_note = QLabel("설정 파일 위치: %s" % CONFIG.path, page)
         path_note.setWordWrap(True)
-        path_note.setStyleSheet("color: #888; font-size: 11px;")
+        path_note.setStyleSheet(theme.css("color: @hint; font-size: 11px;"))
         layout.addStretch(1)
         layout.addWidget(path_note)
         return page

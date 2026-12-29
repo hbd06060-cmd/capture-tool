@@ -550,6 +550,19 @@ WDA_NONE = 0x00
 WDA_EXCLUDEFROMCAPTURE = 0x11
 
 
+def dark_title_bar(hwnd):
+    """창 제목 표시줄을 어둡게 한다 (윈도우 10 2004 이후)."""
+    if not IS_WIN or not hwnd:
+        return False
+    try:
+        value = ctypes.c_int(1)
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(int(hwnd)), 20, ctypes.byref(value),
+            ctypes.sizeof(value)) == 0
+    except Exception:
+        return False
+
+
 def exclude_from_capture(hwnd, enabled=True):
     """이 창을 화면 캡처에 찍히지 않게 한다 (사람 눈에는 그대로 보인다).
 
