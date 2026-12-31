@@ -19,7 +19,7 @@ from winutil import _GUID, _com
 STEP = 8                        # 한 장이 머무는 시간 (1/100초). 1초에 12.5장
 SIDE = 800                      # 긴 쪽이 이보다 크면 비율대로 줄인다
 SECONDS = 60                    # 여기까지만 담는다
-NOISE = 5                       # 이만큼(0~255)까지는 달라진 것으로 안 본다
+NOISE = 6                       # 색마다 이만큼(0~255)까지는 그대로라고 본다
 
 _ref, _u32, _u64 = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64
 _word, _whole = ctypes.c_wchar_p, ctypes.c_int
@@ -34,6 +34,7 @@ _INDEXED = "6fddc324-4e03-4bfe-b185-3d77768dc904"
 _FIRST_VIDEO = 0xFFFFFFFC
 
 _CHANGED = bytes([0] * (NOISE + 1) + [255] * (255 - NOISE))
+_ANY = bytes([0] + [255] * 255)
 
 
 class GifError(Exception):
@@ -256,9 +257,14 @@ def changed(shown, image):
     painter.setCompositionMode(QPainter.CompositionMode_Difference)
     painter.drawImage(0, 0, shown)
     painter.end()
-    apart = apart.convertToFormat(QImage.Format_Grayscale8)
-    width, height, line = image.width(), image.height(), apart.bytesPerLine()
+    width, height = image.width(), image.height()
+    # 빨강·초록·파랑 중 하나라도 달라졌으면 달라진 점이다
     marks = bytes(apart.constBits()).translate(_CHANGED)
+    apart = QImage(marks, width, height, apart.bytesPerLine(),
+                   QImage.Format_RGB32).convertToFormat(
+                       QImage.Format_Grayscale8)
+    line = apart.bytesPerLine()
+    marks = bytes(apart.constBits()).translate(_ANY)
     first = marks.find(b"\xff")
     if first < 0:
         return None

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ["color_test.py"]
+        run: ["color_test.py", "gif_test.py a", "gif_test.py b"]
     env:
       PYTHONUTF8: 1
     steps:
@@ -19,5 +19,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q PySide6-Essentials==6.8.1 pillow
+      - run: pip install -q PySide6-Essentials==6.8.1 pillow av
       - run: python 시험/${{ matrix.run }}
