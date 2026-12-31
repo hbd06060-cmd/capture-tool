@@ -23,7 +23,9 @@ NOISE = 5                       # 이만큼(0~255)까지는 달라진 것으로 
 
 _ref, _u32, _u64 = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64
 _word, _whole = ctypes.c_wchar_p, ctypes.c_int
-_PROCESS = "fb394f3d-ccf1-42ee-bbb3-f9b845d5681d"
+# 색을 바꿔 주는 기능 둘. 앞의 것이 동영상에 적힌 색 기준을 지킨다
+_PROCESS = ("0f81da2c-b537-4672-a8b2-a681b17307a3",
+            "fb394f3d-ccf1-42ee-bbb3-f9b845d5681d")
 _FACTORY = "cacaf262-9370-4615-a13b-9f5539da4c0a"
 _IFACTORY = "ec5ec8a9-c395-4314-9c77-54d7a935ff70"
 _GIF = "1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5"
@@ -52,7 +54,7 @@ def fit(width, height):
 class _Reader:
     """동영상을 한 장씩 읽는다."""
 
-    def __init__(self, path):
+    def __init__(self, path, process):
         self._pointer = _ref()
         self._plat = ctypes.WinDLL("mfplat")
         library = ctypes.WinDLL("mfreadwrite")
@@ -63,7 +65,7 @@ class _Reader:
             self._check(self._plat.MFCreateAttributes(
                 ctypes.byref(options), _u32(1)))
             held.append(options)
-            _com(options, 21, _at(_GUID(_PROCESS)), _u32(1))
+            _com(options, 21, _at(_GUID(process)), _u32(1))
             self._check(library.MFCreateSourceReaderFromURL(
                 _word(str(path)), options, ctypes.byref(self._pointer)))
             self._check(self._plat.MFCreateMediaType(ctypes.byref(kind)))
@@ -72,6 +74,7 @@ class _Reader:
             _com(kind, 24, _at(_GUID(_SUBTYPE)), _at(_GUID(_RGB32)))
             _com(self._pointer, 7, _u32(_FIRST_VIDEO), _ref(), kind)
             self._look()
+            self.size = self.width, self.height
         except Exception:
             self.close()
             raise
@@ -123,9 +126,10 @@ class _Reader:
                     _com(page, 4)
                 image = QImage(data, self.width, rows, line,
                                QImage.Format_RGB32)
-                image = image.mirrored(False, True) if self.stride < 0 \
-                    else image.copy()
-                return when.value / 1e7, image
+                if self.stride < 0:
+                    image = image.mirrored(False, True)
+                # 오른쪽과 아래에 여백이 붙어 나오기도 한다
+                return when.value / 1e7, image.copy(0, 0, *self.size)
             finally:
                 _drop(page)
                 _drop(sample)
@@ -295,9 +299,12 @@ def convert(source, target, seconds, tick=None, stop=None):
     joined = ole.CoInitializeEx(None, 0) >= 0
     reader = writer = None
     try:
-        reader = _Reader(source)
+        try:
+            reader = _Reader(source, _PROCESS[0])
+        except OSError:
+            reader = _Reader(source, _PROCESS[1])
         writer = _Writer(target)
-        size = fit(reader.width, reader.height)
+        size = fit(*reader.size)
         shown, waiting, last = None, None, -1
         while True:
             if stop is not None and stop():

@@ -1064,7 +1064,8 @@ class CaptureApp(QObject):
 
         def done(made, info, wrong):
             self._gif_worker = None
-            progress.finish()
+            if not progress.over:             # 취소했으면 이미 닫혔다
+                progress.finish()
             worker.wait()
             worker.deleteLater()
             if self._quitting:

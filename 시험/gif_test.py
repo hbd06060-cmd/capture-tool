@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import base64, ctypes, io, math, os, sys, time
 from pathlib import Path
-sys.path.insert(0, "app"); os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, "app")
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QLinearGradient, QPainter
 from PIL import Image, ImageChops
@@ -54,3 +54,12 @@ else:
 try: print("없는 파일", gif.convert("no.mp4", "x.gif", 3))
 except gif.GifError as e: print("없는 파일:", e)
 print("그만두기", gif.convert(("small" if part == "a" else "full") + ".mp4", "y.gif", 3, None, lambda: True)); os.remove("y.gif"); print("지워짐", not os.path.exists("y.gif"))
+if part == "a":                         # 예비 기능으로도 되는지
+    gif._PROCESS = ("00000000-0000-0000-0000-000000000001", gif._PROCESS[1])
+    real = gif._Reader
+    class Old(real):
+        def __init__(self, path, process):
+            if process != gif._PROCESS[1]: raise OSError("없음")
+            super().__init__(path, process)
+    gif._Reader = Old
+    one("backup", screen, 602, 402, 2)
