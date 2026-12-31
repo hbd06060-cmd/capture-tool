@@ -168,6 +168,7 @@ class CaptureApp(QObject):
         self.gallery = None
         self.scroller = None
         self.recording = None          # 하고 있는 녹화
+        self._gif_worker = None        # 만들고 있는 움짤
         self._pending_scroll = None    # 고른 영역으로 할 일 ("scroll"/"record")
         self._last_scroll_target = None
         self._fixed_size = None
@@ -1010,9 +1011,8 @@ class CaptureApp(QObject):
         self.recording.start()
 
     def _record_done(self, path, info, wrong):
-        from PySide6.QtCore import QMimeData, QUrl
-        from PySide6.QtGui import QDesktopServices
         import record
+        as_gif = self.recording is not None and self.recording.as_gif
         self.recording = None
         self._refresh_tray_labels()
         if self._quitting:
@@ -1028,6 +1028,16 @@ class CaptureApp(QObject):
             record.size_text(os.path.getsize(path)))
         if info[4]:
             note += "\n도중에 문제가 생겨 여기까지만 담았습니다. (%s)" % info[4]
+        if as_gif:
+            self._make_gif(path, info[0])
+            return
+        self._tell_video("녹화를 저장했습니다", note, path, [
+            ("움짤로 저장", lambda: self._make_gif(path, info[0]))])
+
+    def _tell_video(self, title, note, path, more=()):
+        """녹화나 움짤을 저장한 뒤의 알림. 파일을 복사해 두기도 한다."""
+        from PySide6.QtCore import QMimeData, QUrl
+        from PySide6.QtGui import QDesktopServices
         if CONFIG["after_copy"]:             # 카톡·메일에 바로 붙여넣게
             data = QMimeData()
             data.setUrls([QUrl.fromLocalFile(path)])
@@ -1037,9 +1047,46 @@ class CaptureApp(QObject):
         def reveal():
             import quickview
             quickview._reveal(path)
-        self.notify("녹화를 저장했습니다", note, [
+        self.notify(title, note, [
             ("재생", lambda: QDesktopServices.openUrl(
-                QUrl.fromLocalFile(path))), ("폴더 열기", reveal)])
+                QUrl.fromLocalFile(path))), *more, ("폴더 열기", reveal)])
+
+    def _make_gif(self, path, seconds):
+        """녹화한 동영상 옆에 움짤을 만든다. 동영상은 그대로 둔다."""
+        import gif
+        import record
+        if self._gif_worker is not None:
+            self.notify("움짤을 만들고 있습니다", "끝난 뒤에 다시 눌러 주세요.")
+            return
+        progress = sheet.Progress("움짤 만들기", "움짤로 바꾸는 중입니다…",
+                                  cancel=True)
+        worker = self._gif_worker = record.GifWorker(path, seconds, self)
+
+        def done(made, info, wrong):
+            self._gif_worker = None
+            progress.finish()
+            worker.wait()
+            worker.deleteLater()
+            if self._quitting:
+                return
+            if wrong:
+                MessageBox.warning(None, "움짤 만들기", wrong
+                                   + "\n동영상(mp4)은 그대로 있습니다.")
+            elif not made:
+                self.notify("움짤을 만들지 않았습니다",
+                            "동영상(mp4)은 그대로 있습니다.")
+            else:
+                note = "%s  ·  %d × %d  ·  %s" % (
+                    record.clock_text(info[0]), info[2], info[3],
+                    record.size_text(os.path.getsize(made)))
+                if seconds > gif.SECONDS + 1:
+                    note += "\n움짤에는 앞 %d초만 담았습니다." % gif.SECONDS
+                self._tell_video("움짤을 저장했습니다", note, made)
+        worker.ticked.connect(progress.bar.set_part)
+        worker.done.connect(done)
+        progress.canceled.connect(worker.cancel)
+        worker.start()
+        progress.start()
 
     def capture_delayed(self):
         if self._busy or self.overlay is not None:
@@ -1750,6 +1797,9 @@ class CaptureApp(QObject):
         self._quitting = True
         if self.recording is not None:       # 하던 녹화를 재생되게 마무리한다
             self.recording.finish_now()
+        if self._gif_worker is not None:      # 만들다 만 움짤은 지우고 나간다
+            self._gif_worker.cancel()
+            self._gif_worker.wait(5000)
         if self.updates is not None:
             try:
                 self.updates.stop()
