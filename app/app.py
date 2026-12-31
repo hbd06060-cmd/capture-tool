@@ -32,7 +32,7 @@ from sheet import MessageBox
 HOTKEY_IDS = {"region": 1, "fullscreen": 2, "window": 3, "delay": 4,
               "pin_clipboard": 5, "open_folder": 6, "scroll": 7, "recent": 8,
               "window_pick": 9, "last_region": 10, "pins_hide": 11,
-              "pin_restore": 12, "pins_passthrough": 13}
+              "pin_restore": 12, "pins_passthrough": 13, "record": 14}
 
 
 # --------------------------------------------------------------- 글자 결과 창
@@ -157,7 +157,8 @@ class CaptureApp(QObject):
         self._busy = False
         self.gallery = None
         self.scroller = None
-        self._pending_scroll = None
+        self.recording = None          # 하고 있는 녹화
+        self._pending_scroll = None    # 고른 영역으로 할 일 ("scroll"/"record")
         self._last_scroll_target = None
         self._fixed_size = None
         self._last_scroll_frames = []
@@ -283,6 +284,9 @@ class CaptureApp(QObject):
         add(lambda: "지연 캡처 (%d초 뒤)" % int(CONFIG["delay_seconds"]),
             "delay", self.capture_delayed)
         add("스크롤 캡처", "scroll", self.capture_scroll)
+        self.record_action = add(
+            lambda: "녹화 완료" if self.recording else "화면 녹화", "record",
+            self.toggle_record)
         add("직전 영역 다시 캡처", "last_region", self.capture_last_region)
         self.size_menu = menu.addMenu("크기지정 캡처")
         self.size_menu.aboutToShow.connect(self._fill_size_menu)
@@ -710,6 +714,7 @@ class CaptureApp(QObject):
             "delay": self.capture_delayed,
             "scroll": self.capture_scroll,          # v1.9.1 까지 빠져 있었음
             "recent": self.open_gallery,            # v1.9.1 까지 빠져 있었음
+            "record": self.toggle_record,
             "pin_clipboard": self.pin_clipboard,
             "window_pick": self.pick_window,
             "open_folder": lambda: open_folder(CONFIG.save_dir()),
@@ -731,9 +736,10 @@ class CaptureApp(QObject):
                     handles.append(int(widget.winId()))
             except Exception:
                 pass
-        if self.overlay is not None:
+        for group in (self.overlay, self.recording):
             try:
-                handles.extend(self.overlay.hwnds())
+                if group is not None:
+                    handles.extend(group.hwnds())
             except Exception:
                 pass
         return handles
@@ -808,6 +814,8 @@ class CaptureApp(QObject):
             overlay = OverlayGroup(shot, bool(CONFIG["show_action_bar"]),
                                    fixed)
             overlay.prepare(self._own_hwnds())
+            if self._pending_scroll == "record":
+                overlay.aim("record", "녹화할 영역을 고른 뒤 [녹화]를 누르세요")
             overlay.completed.connect(self._on_selection)
             overlay.cancelled.connect(self._on_cancel)
             self.overlay = overlay
@@ -869,7 +877,7 @@ class CaptureApp(QObject):
         """스크롤 캡처 — 영역을 고른 뒤 자동으로 굴리며 이어붙인다."""
         if self._busy or self.overlay is not None:
             return
-        self._pending_scroll = True
+        self._pending_scroll = "scroll"
         self.capture_region()
 
     def _start_scroll(self, logical_rect, shot, manual=False):
@@ -953,6 +961,74 @@ class CaptureApp(QObject):
             rect, shot = self._last_scroll_target
             self._start_scroll(rect, shot, manual=True)
 
+    # ------------------------------------------------------------- 녹화
+    def toggle_record(self):
+        """화면 녹화 — 영역을 골라 시작하고, 다시 부르면 마치고 저장한다."""
+        if self.recording is not None:
+            self.recording.stop()
+            return
+        if self._busy or self.overlay is not None:
+            return
+        self._pending_scroll = "record"
+        self.capture_region()
+
+    def _start_record(self, logical_rect, shot):
+        import movie
+        import record
+        if self.recording is not None:
+            self.notify("이미 녹화하고 있습니다", "먼저 하던 녹화를 마쳐 주세요.")
+            return
+        x, y = shot.logical_to_physical_point(logical_rect.topLeft())
+        right, bottom = shot.logical_to_physical_point(
+            logical_rect.bottomRight())
+        scale = max([d for g, _i, d in shot.shots
+                     if g.intersects(logical_rect)] or [1.0])
+        rect = (x, y, right - x + int(round(scale)),
+                bottom - y + int(round(scale)))
+        if min(rect[2:]) < movie.MIN_SIDE:
+            self.notify("영역이 너무 작습니다", "가로와 세로가 모두 %d픽셀은 "
+                        "되어야 녹화할 수 있습니다." % movie.MIN_SIDE)
+            return
+        path = saver.suggest_path(
+            self._foreground_title(), "mp4",
+            lambda name: name.replace("캡처", "녹화") if "캡처" in name
+            else name + "_녹화")
+        self.recording = record.Recording(logical_rect, rect, path,
+                                          CONFIG.hotkey("record"), self)
+        self.recording.finished.connect(self._record_done)
+        self._refresh_tray_labels()
+        self.recording.start()
+
+    def _record_done(self, path, info, wrong):
+        from PySide6.QtCore import QMimeData, QUrl
+        from PySide6.QtGui import QDesktopServices
+        import record
+        self.recording = None
+        self._refresh_tray_labels()
+        if self._quitting:
+            return
+        if wrong:
+            MessageBox.warning(None, "화면 녹화", wrong)
+            return
+        if not path:
+            self.notify("녹화를 버렸습니다", "저장하지 않았습니다.")
+            return
+        note = "%s  ·  %d × %d  ·  %s" % (
+            record.clock_text(info[0]), info[2], info[3],
+            record.size_text(os.path.getsize(path)))
+        if CONFIG["after_copy"]:             # 카톡·메일에 바로 붙여넣게
+            data = QMimeData()
+            data.setUrls([QUrl.fromLocalFile(path)])
+            QGuiApplication.clipboard().setMimeData(data)
+            note += "\n복사해 두었으니 카톡이나 메일에 바로 붙여넣을 수 있어요."
+
+        def reveal():
+            import quickview
+            quickview._reveal(path)
+        self.notify("녹화를 저장했습니다", note, [
+            ("재생", lambda: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(path))), ("폴더 열기", reveal)])
+
     def capture_delayed(self):
         if self._busy or self.overlay is not None:
             return
@@ -984,11 +1060,14 @@ class CaptureApp(QObject):
             except Exception:
                 self._last_scroll_target = None
         self._fixed_size = None
-        if action == "scroll" or (pending and action == "default"):
-            if self._last_scroll_target:
-                rect, shot = self._last_scroll_target
-                QTimer.singleShot(120, lambda: self._start_scroll(rect, shot))
-                return
+        if pending and action == "default":
+            action = pending
+        if action in ("scroll", "record") and self._last_scroll_target:
+            rect, shot = self._last_scroll_target
+            begin = self._start_scroll if action == "scroll" \
+                else self._start_record
+            QTimer.singleShot(120, lambda: begin(rect, shot))
+            return
         if image.isNull():
             return
         self._finish(image, action)
@@ -1528,6 +1607,7 @@ class CaptureApp(QObject):
             "  Enter                기본 동작 실행\n"
             "  E / P / T / Q        편집 / 핀 고정 / 글자 추출 / QR 읽기\n"
             "  S                    스크롤 캡처 (긴 화면 이어붙이기)\n"
+            "  R                    화면 녹화 (mp4 동영상)\n"
             "  C                    마우스 아래 색 코드 복사 (Shift+C 는 RGB)\n"
             "  , / .                예전에 잡았던 영역 불러오기 (더 예전 / 최근)\n"
             "  R                    화면 자 — 빈 공간의 가로·세로 길이 재기\n"
@@ -1608,6 +1688,8 @@ class CaptureApp(QObject):
                 self._relaunch_after_quit = False
                 return
         self._quitting = True
+        if self.recording is not None:       # 하던 녹화를 재생되게 마무리한다
+            self.recording.finish_now()
         if self.updates is not None:
             try:
                 self.updates.stop()

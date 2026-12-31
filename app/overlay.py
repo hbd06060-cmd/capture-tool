@@ -40,6 +40,7 @@ HINTS_AFTER = [
     (["T"], "글자 추출"),
     (["Q"], "QR 코드 읽기"),
     (["S"], "스크롤 캡처 (긴 화면 이어붙이기)"),
+    (["R"], "화면 녹화 (동영상으로 저장)"),
     (["Ctrl", "C"], "복사"),
     (["Ctrl", "S"], "저장"),
     (["방향키"], "1픽셀 이동 (Shift 10픽셀 · Alt 크기 조절)"),
@@ -154,6 +155,7 @@ class SelectionOverlay(QWidget):
         self._message_timer.setSingleShot(True)
         self._message_timer.timeout.connect(self._clear_message)
 
+        self.aimed = "edit"            # 도구막대에서 도드라지는 단추
         self.bar = self._build_bar()
         self.bar.hide()
 
@@ -375,6 +377,15 @@ class SelectionOverlay(QWidget):
             except Exception:
                 self.edges = None
 
+    def aim(self, action, message):
+        """무엇을 하려고 영역을 고르는지 알린다. (Enter 로 그 일을 한다)"""
+        self.aimed = action
+        old, self.bar = self.bar, self._build_bar()
+        old.hide()
+        old.deleteLater()
+        self.bar.hide()
+        self.show_message(message, 4000)
+
     def _build_bar(self):
         bar = ui.Pill("dock", 22, self, pad=(7, 6))
         buttons = [
@@ -384,6 +395,8 @@ class SelectionOverlay(QWidget):
             ("QR", "qr", "qr", "QR 코드를 읽습니다 (Q)"),
             ("스크롤", "scroll", "scroll",
              "아래로 스크롤하며 여러 장을 이어붙입니다 (S)"),
+            ("녹화", "record", "record",
+             "이 영역을 동영상(mp4)으로 녹화합니다 (R)"),
             None,
             ("복사", "copy", "copy", "클립보드에만 복사합니다 (Ctrl+C)"),
             ("저장", "save", "save", "파일로 바로 저장합니다 (Ctrl+S)"),
@@ -396,7 +409,7 @@ class SelectionOverlay(QWidget):
                 continue
             text, action, icon, tip = item
             button = ui.IconButton(icon, text,
-                                   "accept" if action == "edit" else "dock",
+                                   "accept" if action == self.aimed else "dock",
                                    bar, below=True, size=21)
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, a=action: self._bar_clicked(a))
@@ -1238,6 +1251,9 @@ class SelectionOverlay(QWidget):
             if key == Qt.Key_S and not (mods & Qt.ControlModifier):
                 self._emit("scroll")
                 return
+            if key == Qt.Key_R:
+                self._emit("record")
+                return
             step = 10 if mods & Qt.ShiftModifier else 1
             deltas = {Qt.Key_Left: (-step, 0), Qt.Key_Right: (step, 0),
                       Qt.Key_Up: (0, -step), Qt.Key_Down: (0, step)}
@@ -1365,6 +1381,10 @@ class OverlayGroup(QObject):
             self.overlays.append(overlay)
 
     # ------------------------------------------------------------ 준비
+    def aim(self, action, message):
+        for overlay in self.overlays:
+            overlay.aim(action, message)
+
     def hwnds(self):
         """우리 창들의 손잡이 — 창 목록에서 빼기 위해."""
         handles = []

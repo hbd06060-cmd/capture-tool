@@ -4,24 +4,39 @@ on:
     branches: ["claude/**"]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: 1
 jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [movie, app, exe]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: movie
+      - name: exe
+        if: matrix.what == 'exe'
+        run: python 시험/exe_test.py
+      - name: ready
+        if: matrix.what != 'exe'
         shell: pwsh
         run: |
-          $f = Get-WindowsFeature Server-Media-Foundation; "MF: $($f.InstallState)"
-          if (-not $f.Installed) { Install-WindowsFeature Server-Media-Foundation }
-          $env:PYTHONUTF8 = 1
+          Install-WindowsFeature Server-Media-Foundation | Out-Null
+          pip install -q PySide6-Essentials==6.8.1 numpy pillow imageio-ffmpeg
+      - name: movie
+        if: matrix.what == 'movie'
+        run: |
           python 시험/movie_test.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: out
-          path: out
+          python 시험/look.py
+      - name: app
+        if: matrix.what == 'app'
+        run: |
+          python 시험/app_test.py
+          python 시험/rec_look.py
