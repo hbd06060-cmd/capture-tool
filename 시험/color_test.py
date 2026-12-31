@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 import sys
 sys.path.insert(0, "app")
-from PySide6.QtGui import QColor, QImage, QPainter
-import av, movie
+import ctypes
+from PySide6.QtGui import QColor, QImage
+import av, gif, movie
 RGB = (229, 56, 59)
 def yuv(kr, kb):
     r, g, b = RGB; y = kr * r + (1 - kr - kb) * g + kb * b
@@ -18,18 +19,25 @@ def look(w, h, put=None):
     for n in range(6): m.add(data, n)
     m.close()
     with av.open("c.mp4") as f:
-        fr = [x for x in f.decode(video=0)][-1]; cc = f.streams.video[0].codec_context
+        fr = [x for x in f.decode(video=0)][-1]
         px = [fr.planes[i].line_size * (fr.planes[i].height // 2) + fr.planes[i].width // 2 for i in range(3)]
         got = [bytes(fr.planes[i])[px[i]] for i in range(3)]
         name = "601" if sum(abs(a - b) for a, b in zip(got, A601)) < 5 else "709" if sum(abs(a - b) for a, b in zip(got, A709)) < 5 else str(got)
-        return "%s(표시 %s)" % (name, int(fr.colorspace))
-def as601(v): return dict(v, MATRIX=2) if "MATRIX" in v else v
-def source(v): return dict(v, MATRIX=1, PRIMARIES=2, TRANSFER=5) if "STRIDE" in v else v
-def none(v): return {k: x for k, x in v.items() if k not in ("MATRIX", "PRIMARIES", "TRANSFER")}
-print("# 실제값(표시: 1=709 2=모름 5,6=601)   지금 | 601로 적기 | 원본에도 709 | 안 적기")
-for w, h in [(200, 200), (602, 402), (400, 900), (720, 480), (720, 576), (722, 480), (720, 578), (800, 600), (1000, 500), (1024, 576), (1026, 576), (1200, 560), (1920, 400), (1280, 578), (1280, 718), (1280, 720), (600, 1080), (1366, 768), (1920, 1080), (2560, 1440), (3840, 2160)]:
-    row = []
-    for put in (None, as601, source, none):
-        try: row.append(look(w, h, put))
-        except Exception as e: row.append(repr(e)[:50])
-    print("# ", (w, h), " | ".join(row), flush=True)
+    ctypes.WinDLL("ole32").CoInitializeEx(None, 0); off = []
+    for process in gif._PROCESS:
+        try:
+            r = gif._Reader("c.mp4", process); last = None
+            while True:
+                g = r.read()
+                if g is None: break
+                last = g[1]
+            r.close(); c = last.pixelColor(w // 2, h // 2); off.append(max(abs(a - b) for a, b in zip(RGB, (c.red(), c.green(), c.blue()))))
+        except OSError as e: off.append(str(e)[-10:])
+    return "%s(표시 %s) 윈도우로 읽은 색 차이 %s" % (name, int(fr.colorspace), off)
+def tag(**new):
+    return lambda v: dict({k: x for k, x in v.items() if k not in ("MATRIX", "PRIMARIES", "TRANSFER")}, **new) if "MATRIX" in v else v
+for w, h in [(602, 402), (1920, 400), (400, 576), (800, 600), (1920, 1080)]:
+    print("# ", (w, h))
+    for name, put in (("지금", None), ("행렬만", tag(MATRIX=2)), ("행렬+원색709", tag(MATRIX=2, PRIMARIES=2)), ("행렬+전달709", tag(MATRIX=2, TRANSFER=5)), ("모두 601", tag(MATRIX=2, PRIMARIES=5, TRANSFER=5)), ("PAL", tag(MATRIX=2, PRIMARIES=4, TRANSFER=5)), ("안 적기", tag())):
+        try: print("#    ", name, look(w, h, put), flush=True)
+        except Exception as e: print("#    ", name, repr(e)[:80], flush=True)
