@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """설치 파일(캡처도구_설치.exe)을 만든다. 리눅스에서 돌린다.
 
-    apt-get install nsis
+    apt-get install nsis gcc-mingw-w64-x86-64-win32
     python3 setup/build.py <작업 폴더>
 
 파이썬 · PySide6 · 윈도우 글자 인식 부품을 공식 저장소(nuget, PyPI)에서 받아
@@ -113,11 +113,33 @@ def main():
     appicon.save_ico(str(work / "icon.ico"))
     del holder
     out = work / "캡처도구_설치.exe"
+    splash = work / "splash"
+    splash.mkdir(exist_ok=True)
+    bar = subprocess.run(
+        [sys.executable, str(HERE / "splash_image.py"),
+         str(splash / "splash.png")], check=True, capture_output=True,
+        text=True).stdout.split()[-4:]
+    subprocess.run(
+        ["x86_64-w64-mingw32-gcc", "-O2", "-s", "-municode", "-mwindows",
+         "-finput-charset=UTF-8", "-o", str(splash / "splash.exe"),
+         str(HERE / "splash.c")] +
+        ["-DBAR_%s=%s" % pair for pair in zip("XYWH", bar)] +
+        ["-lgdiplus", "-lgdi32"], check=True)
+
+    # 진짜 윈도우는 칸 사이에 틈이 있는 exe 를 켜 주지 않는다 (Wine 은 켠다)
+    import updater
+    for exe in [splash / "splash.exe"] + sorted(payload.rglob("*.exe")):
+        if not updater.sound_exe(exe):
+            sys.exit("망가진 exe: %s" % exe)
+
     fast = ["-DFAST"] if "--fast" in sys.argv else []     # 시험용
     subprocess.run(["makensis", "-V2"] + fast + ["-INPUTCHARSET", "UTF8",
                     "-DVERSION=" + VERSION, "-DPAYLOAD=" + str(payload),
+                    "-DSPLASH=" + str(splash),
                     "-DICON=" + str(work / "icon.ico"), "-DOUT=" + str(out),
                     str(HERE / "setup.nsi")], check=True)
+    if not updater.sound_exe(out):
+        sys.exit("망가진 exe: %s" % out)
     whole = sum(p.stat().st_size for p in payload.rglob("*") if p.is_file())
     print("%s  %.1fMB (풀면 %.0fMB)" % (
         out, out.stat().st_size / 1e6, whole / 1e6))

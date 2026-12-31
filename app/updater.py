@@ -664,6 +664,38 @@ def install(source: Path, target_root=None, python=None):
     return len(done), backup, skipped
 
 
+def sound_exe(path):
+    """윈도우가 실행해 줄 온전한 exe 인지 (칸들이 빈틈없이 이어지는지).
+
+    v1.13.5~8 의 캡처도구.exe 는 아이콘을 바꾸다 칸 사이에 틈이 생겨
+    'WinError 193' 으로 켜지지 않았다. 그런 것을 다시 퍼뜨리지 않게 본다.
+    """
+    try:
+        data = Path(path).read_bytes()
+
+        def num(at, size=4):
+            return int.from_bytes(data[at:at + size], "little")
+        pe = num(60)
+        if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
+            return False
+        optional = pe + 24
+        page = num(optional + 32)
+        first = optional + num(pe + 20, 2)
+        expect = None
+        for index in range(num(pe + 6, 2)):
+            at = first + 40 * index
+            size, start, raw, where = (num(at + 8), num(at + 12),
+                                       num(at + 16), num(at + 20))
+            if expect is not None and start != expect:
+                return False
+            if raw and where + raw > len(data):
+                return False
+            expect = (start + (size or raw) + page - 1) // page * page
+        return expect == num(optional + 56)
+    except Exception:
+        return False
+
+
 def _swap_launcher(fresh: Path, current: Path, backup: Path):
     """실행기를 새 것으로 바꾼다. 바꿀 게 없거나 바꿨으면 True.
 
@@ -674,8 +706,8 @@ def _swap_launcher(fresh: Path, current: Path, backup: Path):
     keep = backup / current.name
     moved = False
     try:
-        if not fresh.is_file():
-            return True
+        if not fresh.is_file() or not sound_exe(fresh):
+            return True               # 망가진 것으로 바꾸느니 쓰던 것을 쓴다
         if current.is_file():
             if current.read_bytes() == fresh.read_bytes():
                 return True
@@ -743,7 +775,7 @@ def cleanup_work(keep_backups=3):
 def restart_command():
     """업데이트 뒤 프로그램을 다시 띄울 명령."""
     launcher = program_dir() / "캡처도구.exe"
-    if launcher.is_file():
+    if launcher.is_file() and sound_exe(launcher):
         return [str(launcher)]
     script = Path(__file__).resolve().parent / "main.pyw"
     quiet = Path(sys.executable).with_name("pythonw.exe")
