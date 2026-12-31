@@ -37,8 +37,9 @@ HOTKEY_IDS = {"region": 1, "fullscreen": 2, "window": 3, "delay": 4,
 
 # --------------------------------------------------------------- 글자 결과 창
 class OcrResultDialog(QDialog):
-    def __init__(self, text, parent=None):
+    def __init__(self, text, parent=None, better=False):
         super().__init__(parent)
+        self.wants_better = False
         self.setWindowTitle("추출한 글자")
         sheet.let_capture(self)
         self.resize(620, 460)
@@ -57,6 +58,11 @@ class OcrResultDialog(QDialog):
         save_btn.clicked.connect(self._save)
         row.addWidget(copy_btn)
         row.addWidget(save_btn)
+        if better:                       # 윈도우 기본 인식으로 읽었을 때
+            better_btn = QPushButton("더 정확하게 읽기", self)
+            better_btn.setToolTip("새 글자 인식을 받아 다시 읽습니다 (처음 한 번)")
+            better_btn.clicked.connect(self._better)
+            row.addWidget(better_btn)
         row.addStretch(1)
         close_btn = QPushButton("닫기", self)
         close_btn.clicked.connect(self.accept)
@@ -65,6 +71,10 @@ class OcrResultDialog(QDialog):
         self.status = QLabel("", self)
         theme.style(self.status, "color: @good;")
         layout.addWidget(self.status)
+
+    def _better(self):
+        self.wants_better = True
+        self.accept()
 
     def _copy(self):
         QGuiApplication.clipboard().setText(self.text_edit.toPlainText())
@@ -1444,6 +1454,8 @@ class CaptureApp(QObject):
             MessageBox.warning(None, "글자 추출",
                                 "모듈을 불러오지 못했습니다.\n%s" % exc)
             return
+        if self._offer_reader(ocr_module, image):
+            return
         try:
             task = ocr_module.OcrTask(image, CONFIG["ocr_language"] or "")
         except ocr_module.OcrError as exc:
@@ -1475,7 +1487,7 @@ class CaptureApp(QObject):
                     qr_text = None
                 if qr_text:
                     text = "[QR 코드]\n%s\n\n%s" % (qr_text, text or "")
-            self._show_ocr_result(text)
+            self._show_ocr_result(text, None if task.sharp else image)
 
         def on_failed(message):
             if state["done"]:
@@ -1489,6 +1501,45 @@ class CaptureApp(QObject):
         self._ocr_task = task            # 끝날 때까지 살려 둔다
         task.start()
         progress.start()
+
+    def _offer_reader(self, ocr_module, image, ask=True):
+        """더 정확한 인식기를 받을지 처음 한 번 묻는다. 맡았으면 True."""
+        import reader
+        if reader.ready() or (ask and CONFIG["ocr_offered"]) or \
+                not ocr_module.wants_reader(CONFIG["ocr_language"] or ""):
+            return False
+        if ask:
+            box = MessageBox()
+            box.setWindowTitle("글자 추출")
+            box.setText("더 정확한 글자 인식을 받을까요?")
+            box.setInformativeText(
+                "작은 글씨와 어두운 화면의 한글을 훨씬 잘 읽습니다. 처음 한 번만 "
+                "%dMB를 받고, 그 뒤로는 인터넷 없이 이 컴퓨터 안에서만 읽습니다."
+                % reader.DOWNLOAD_MB)
+            box.addButton("그냥 읽기", MessageBox.RejectRole)
+            yes = box.addButton("받기", MessageBox.AcceptRole)
+            box.exec()
+            CONFIG["ocr_offered"] = True
+            CONFIG.save()
+            if box.clickedButton() != yes:
+                return False
+        progress = sheet.Progress("글자 추출", "더 정확한 글자 인식을 받는 중입니다…",
+                                  cancel=True)
+        task = ocr_module.FetchTask()
+
+        def done(wrong):
+            progress.finish()
+            if wrong:
+                MessageBox.information(None, "글자 추출", wrong
+                                       + "\n이번에는 윈도우 기본 인식으로 읽습니다.")
+            self.run_ocr(image)
+        task.moved.connect(progress.bar.set_part)
+        task.finished.connect(done)
+        progress.canceled.connect(task.cancel)
+        self._ocr_task = task
+        task.start()
+        progress.start(0)
+        return True
 
     # --------------------------------------------------- 단축키 진단
     def check_hotkeys(self):
@@ -1559,16 +1610,23 @@ class CaptureApp(QObject):
             self.notify("복사했습니다",
                         "PowerShell 에 붙여넣고 Enter 를 누르세요.")
 
-    def _show_ocr_result(self, text):
+    def _show_ocr_result(self, text, plain=None):
+        """plain 은 윈도우 기본 인식으로 읽었을 때의 그림."""
         if not text.strip():
             MessageBox.information(None, "글자 추출",
                                     "글자를 찾지 못했습니다.\n"
                                     "글자가 작으면 더 크게 캡처해 보세요.")
             return
         QGuiApplication.clipboard().setText(text)
-        dialog = OcrResultDialog(text)
+        import ocr as ocr_module
+        import reader
+        better = plain is not None and not reader.ready() and \
+            ocr_module.wants_reader(CONFIG["ocr_language"] or "")
+        dialog = OcrResultDialog(text, better=better)
         dialog.setWindowIcon(self.icon)
         dialog.exec()
+        if dialog.wants_better:
+            self._offer_reader(ocr_module, plain, ask=False)
 
     # ------------------------------------------------------------- 설정
     def open_settings(self):
