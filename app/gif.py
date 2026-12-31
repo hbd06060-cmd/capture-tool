@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""녹화한 동영상을 움짤(움직이는 GIF)로 바꾼다.
+"""녹화한 동영상을 움직이는 GIF로 바꾼다.
 
 읽기는 윈도우의 미디어 기능(Media Foundation), 쓰기는 윈도우의 그림 기능(WIC)을
 바로 불러 쓴다. GIF 는 원래 용량이 크므로, 장마다 달라진 곳만 담고 나머지는
@@ -45,7 +45,7 @@ _at = ctypes.pointer            # 가리키는 동안 원래 것이 사라지지
 
 
 def fit(width, height):
-    """움짤의 (너비, 높이). 너비는 4의 배수로 맞춘다."""
+    """GIF의 (너비, 높이). 너비는 4의 배수로 맞춘다."""
     scale = min(1.0, SIDE / float(max(width, height)))
     return (max(4, int(width * scale + .5) // 4 * 4),
             max(4, int(height * scale + .5)))
@@ -293,13 +293,13 @@ def _shape(image, size):
 
 
 def convert(source, target, seconds, tick=None, stop=None):
-    """동영상 source 를 움짤 target 으로. seconds 는 동영상 길이.
+    """동영상 source 를 GIF target 으로. seconds 는 동영상 길이.
 
     tick(0~1) 을 가끔 부르고, stop() 이 참이면 그만둔다.
     돌려주는 값: (초, 장 수, 너비, 높이), 그만뒀으면 None
     """
     if not winutil.IS_WIN:
-        raise GifError("움짤 만들기는 윈도우에서만 됩니다.")
+        raise GifError("GIF 저장은 윈도우에서만 됩니다.")
     end = min(float(seconds), SECONDS)
     ole = ctypes.WinDLL("ole32")
     joined = ole.CoInitializeEx(None, 0) >= 0
@@ -346,7 +346,7 @@ def convert(source, target, seconds, tick=None, stop=None):
         done.close()
         return end, done.count, size[0], size[1]
     except OSError as exc:
-        raise GifError("움짤을 만들지 못했습니다. (%s)" % exc)
+        raise GifError("GIF를 만들지 못했습니다. (%s)" % exc)
     finally:
         if writer is not None:
             writer._shut()

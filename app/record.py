@@ -57,7 +57,7 @@ class Worker(QThread):
 
 
 class GifWorker(QThread):
-    """동영상을 움짤로 바꾸는 일꾼. done(경로, 정보, 오류 글)
+    """동영상을 GIF로 바꾸는 일꾼. done(경로, 정보, 오류 글)
 
     그만두었으면 경로와 오류 글이 모두 비어 있다.
     """
@@ -94,7 +94,7 @@ class GifWorker(QThread):
         except gif.GifError as exc:
             wrong = str(exc)
         except Exception as exc:
-            wrong = "움짤을 만들지 못했습니다. (%s: %s)" % (
+            wrong = "GIF를 만들지 못했습니다. (%s: %s)" % (
                 type(exc).__name__, exc)
         if wrong or not info:
             try:
@@ -160,7 +160,7 @@ class Dot(QWidget):
 
 
 class Bar(ui.Pill):
-    """지난 시간과 [완료] [움짤로] [버리기]."""
+    """지난 시간과 [완료] [GIF로 저장] [버리기]."""
 
     stopped = Signal()
     animated = Signal()
@@ -181,8 +181,8 @@ class Bar(ui.Pill):
         self.done = ui.IconButton("", "완료", "accept", self)
         self.done.setToolTip("녹화를 마치고 저장합니다"
                              + ("  (%s)" % hotkey if hotkey else ""))
-        self.gif = ui.IconButton("", "움짤로", "deny", self)
-        self.gif.setToolTip("녹화를 마치고 움짤(GIF)도 만듭니다")
+        self.gif = ui.IconButton("", "GIF로 저장", "deny", self)
+        self.gif.setToolTip("녹화를 마치고 GIF로도 저장합니다")
         self.drop = ui.IconButton("", "버리기", "deny", self)
         self.drop.setToolTip("저장하지 않고 그만둡니다")
         for widget in (self.dot, self.clock, self.done, self.gif, self.drop):
@@ -231,7 +231,7 @@ class Recording(QObject):
         head, tail = os.path.split(self.path)
         self.part = os.path.join(head, "녹화 중 - " + tail)
         self.keep = True
-        self.as_gif = False              # 마친 뒤 움짤로도 만들지
+        self.as_gif = False              # 마친 뒤 GIF로도 만들지
         self.outline = Outline(area)
         self.bar = Bar(area, hotkey)
         self.bar.stopped.connect(self.stop)

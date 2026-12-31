@@ -17,6 +17,7 @@ QUALITY = 85                    # 0~100. 글자가 번지지 않는 정도
 MIN_SIDE = 64                   # 인코더가 받는 가장 작은 크기
 MAX_SIDE = 4096                 # 인코더가 받는 가장 큰 크기
 MAX_AREA = 4096 * 2304
+OLD_COLOR = 576                 # 높이가 이 이하면 색을 옛 기준으로 담는다
 BIG_AREA = 2560 * 1440          # 이보다 크면 그래픽카드의 힘을 빌린다
 
 
@@ -256,8 +257,11 @@ class Movie:
             ctypes.byref(self._writer)))
         shape = dict(MAJOR=_VIDEO, SIZE=(self.width, self.height),
                      RATE=(self.fps, 1), ASPECT=(1, 1), INTERLACE=2)
-        # 색을 고화질 영상 기준(BT.709)으로 적어 둬야 재생할 때 안 틀어진다
-        tint = dict(PRIMARIES=2, TRANSFER=5, MATRIX=1)
+        # 윈도우는 높이가 576 이하면 옛 기준(BT.601), 넘으면 고화질 기준
+        # (BT.709)으로 색을 담는다. 담긴 그대로 적어 둬야 재생할 때 안 틀어진다
+        tint = dict(PRIMARIES=5, TRANSFER=5, MATRIX=2) \
+            if self.height <= OLD_COLOR else \
+            dict(PRIMARIES=2, TRANSFER=5, MATRIX=1)
         target = self._make("MFCreateMediaType", held)
         self._put(target, SUBTYPE=_H264, PROFILE=100, RANGE=2,
                   BITRATE=bitrate(self.width, self.height, self.fps),

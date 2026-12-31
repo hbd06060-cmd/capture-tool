@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ["color_test.py"]
+        run: ["color_test.py", "gif_test.py a", "gif_test.py b", "app_test.py"]
     env:
       PYTHONUTF8: 1
     steps:

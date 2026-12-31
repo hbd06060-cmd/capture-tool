@@ -106,7 +106,7 @@ def steps():
     yield from click(bar.gif)
     for _ in range(40):
         yield .25
-        if any("움짤" in t for t, _x in said): break
+        if any("GIF" in t for t, _x in said): break
     print("1 막대의 움짤로:", said, left(), clip())
     said.clear(); toast.clear()
     yield from begin(3)
@@ -114,11 +114,11 @@ def steps():
     yield 1.5
     print("2 완료:", said, [b.text() for b in toast._current["notice"].findChildren(A.ui.IconButton if hasattr(A, "ui") else __import__("ui").IconButton)], toast._current["notice"].geometry().getRect())
     said.clear()
-    yield from press("움짤로 저장")
+    yield from press("GIF로 저장")
     for _ in range(40):
         yield .25
         if said: break
-    print("2 알림의 움짤로 저장:", said, left(), clip())
+    print("2 알림의 GIF로 저장:", said, left(), clip())
     mp4 = [p for p in SAVE.rglob("*.mp4")][0]
     said.clear(); toast.clear()
     me._make_gif(str(mp4), 4)
