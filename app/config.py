@@ -10,7 +10,7 @@ APP_NAME = "캡처도구"
 ORG_NAME = "CaptureTool"
 
 # 프로그램 버전 — 여기 한 곳만 고치면 트레이·도움말·진단에 모두 반영된다
-VERSION = "1.13.9"
+VERSION = "1.14.0"
 
 
 DEFAULTS = {
@@ -97,6 +97,7 @@ DEFAULTS = {
         "window_pick": "Ctrl+Alt+W",
         "delay": "Shift+Print",
         "scroll": "Ctrl+Alt+Print",
+        "record": "Ctrl+Alt+R",
         "pin_clipboard": "F4",
         "recent": "Ctrl+Alt+L",
         "open_folder": "Ctrl+Alt+O",
@@ -114,6 +115,7 @@ HOTKEY_LABELS = {
     "window_pick": "창 골라서 캡처",
     "delay": "지연 캡처",
     "scroll": "스크롤 캡처",
+    "record": "화면 녹화 시작 / 완료",
     "last_region": "직전 영역 다시 캡처",
     "pin_clipboard": "클립보드 핀 고정 (이미지·글자·색)",
     "pins_hide": "핀 모두 숨기기 / 보이기",

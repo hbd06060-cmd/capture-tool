@@ -434,6 +434,7 @@ footer {
       <li><a href="#edit">편집 도구</a></li>
       <li><a href="#window">창 골라서 캡처</a></li>
       <li><a href="#scroll">스크롤 캡처</a></li>
+      <li><a href="#record">화면 녹화</a></li>
       <li><a href="#pin">핀 고정</a></li>
       <li><a href="#recent">최근 캡처 목록</a></li>
       <li><a href="#ocr">글자 추출</a></li>
@@ -589,6 +590,7 @@ footer {
         <div class="cell"><div class="cell-head"><b>글자 추출</b></div><p>이미지 속 글자를 텍스트로 뽑습니다.</p></div>
         <div class="cell"><div class="cell-head"><b>QR</b></div><p>QR 코드 내용을 읽어 복사합니다.</p></div>
         <div class="cell"><div class="cell-head"><b>스크롤</b></div><p>가려진 아래쪽까지 이어붙입니다.</p></div>
+        <div class="cell"><div class="cell-head"><b>녹화</b></div><p>그 자리를 동영상(mp4)으로 담습니다.</p></div>
         <div class="cell"><div class="cell-head"><b>복사</b></div><p>클립보드에만 넣습니다.</p></div>
         <div class="cell"><div class="cell-head"><b>저장</b></div><p>지정한 폴더에 파일로 남깁니다.</p></div>
         <div class="cell"><div class="cell-head"><b>취소</b></div><p>아무것도 하지 않고 닫습니다.</p></div>
@@ -620,6 +622,7 @@ footer {
         <tr><td><span class="combo"><kbd>Shift</kbd><span>+</span><kbd>PrtScn</kbd></span></td><td class="what">3초 뒤 캡처 (메뉴를 펼쳐 놓고 찍을 때)</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>W</kbd></span></td><td class="what">창 골라서 캡처 (가려져 있어도)</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>PrtScn</kbd></span></td><td class="what">스크롤 캡처 (긴 화면 이어붙이기)</td></tr>
+        <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>R</kbd></span></td><td class="what">화면 녹화 시작 / 완료</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>PrtScn</kbd></span></td><td class="what">직전에 잡았던 영역을 그대로 다시 캡처</td></tr>
         <tr><td><span class="combo"><kbd>F4</kbd></span></td><td class="what">클립보드 내용을 핀으로 고정 (이미지 · 이미지 파일 · 색 코드 · 글자)</td></tr>
         <tr><td><span class="combo"><kbd>Ctrl</kbd><span>+</span><kbd>Alt</kbd><span>+</span><kbd>H</kbd></span></td><td class="what">핀 모두 숨기기 / 다시 보이기</td></tr>
@@ -642,6 +645,7 @@ footer {
         <tr><td><span class="combo"><kbd>Enter</kbd></span></td><td class="what">기본 동작 실행</td></tr>
         <tr><td><span class="combo"><kbd>E</kbd> <kbd>P</kbd> <kbd>T</kbd> <kbd>Q</kbd></span></td><td class="what">편집 · 핀 고정 · 글자 추출 · QR 코드 읽기</td></tr>
         <tr><td><span class="combo"><kbd>S</kbd></span></td><td class="what">스크롤 캡처 시작</td></tr>
+        <tr><td><span class="combo"><kbd>R</kbd></span></td><td class="what">화면 녹화 시작 (영역을 고른 뒤)</td></tr>
         <tr><td><span class="combo"><kbd>C</kbd></span></td><td class="what">마우스 아래 색 코드 복사 (<kbd>Shift</kbd>+<kbd>C</kbd> 는 RGB 숫자)</td></tr>
         <tr><td><span class="combo"><kbd>,</kbd> / <kbd>.</kbd></span></td><td class="what">예전에 잡았던 영역 불러오기 (더 예전 / 더 최근)</td></tr>
         <tr><td><span class="combo"><kbd>R</kbd></span></td><td class="what">화면 자 켜기 / 끄기 — 같은 색이 이어지는 가로·세로 길이</td></tr>
@@ -768,6 +772,24 @@ footer {
           그리고 창 바깥의 <b>그림자와 둥근 모서리</b>는 Windows가 그리는 것이라
           첫 번째 방법에서는 빠지고 네모나게 잘립니다. 문서에 붙일 때는 오히려 깔끔합니다.</p>
       </div>
+    </section>
+
+    <!-- ---------------------------------------------- 화면 녹화 -->
+    <section id="record">
+      <h2>화면 녹화</h2>
+      <p class="section-note">고른 자리를 동영상(mp4)으로 담습니다. v1.14 부터 됩니다.</p>
+
+      <p>캡처할 때처럼 영역을 고르고 <b>녹화</b> 버튼(또는 <kbd>R</kbd>)을 누르세요.
+        처음부터 녹화하려면 <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>R</kbd> 을 누르고 영역을 고른 뒤
+        <kbd>Enter</kbd> 를 눌러도 됩니다.</p>
+
+      <ul class="plain">
+        <li>빨간 테두리 안쪽만 담깁니다. 테두리와 조작 막대는 동영상에 <b>찍히지 않습니다.</b></li>
+        <li><b>완료</b>를 누르거나 <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>R</kbd> 을 다시 누르면 저장합니다. <b>버리기</b>는 저장하지 않고 그만둡니다.</li>
+        <li>화면에 보이는 크기 그대로, 1초에 30장씩 담습니다.</li>
+        <li>캡처 저장 폴더에 들어갑니다. 저장한 뒤 바로 붙여넣을 수 있게 복사도 해 둡니다.</li>
+        <li>소리는 담지 않습니다. 저작권 보호가 걸린 영상은 검게 나올 수 있습니다.</li>
+      </ul>
     </section>
 
     <!-- ---------------------------------------------- 스크롤 캡처 -->

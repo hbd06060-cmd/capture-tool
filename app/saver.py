@@ -110,7 +110,8 @@ def target_folder(now=None) -> Path:
     return folder
 
 
-def suggest_path(window="") -> Path:
+def suggest_path(window="", ext="", rename=None) -> Path:
+    """저장할 경로. rename 은 이름만 손보는 함수 (녹화가 쓴다)."""
     from datetime import datetime
     now = datetime.now()
     folder = target_folder(now)
@@ -126,8 +127,8 @@ def suggest_path(window="") -> Path:
         folder.mkdir(parents=True, exist_ok=True)
     except Exception:
         folder = CONFIG.save_dir()
-    name = parts[-1]
-    ext = _extension()
+    name = rename(parts[-1]) if rename else parts[-1]
+    ext = ext or _extension()
     candidate = folder / ("%s.%s" % (name, ext))
     index = 2
     while candidate.exists():
