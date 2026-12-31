@@ -38,24 +38,38 @@ def grade(name, S, read):
         shown = shown or got
     print("#", name, "%.1f초" % (time.time() - t0), " · ".join("%s %.2f%%(띄어쓰기 포함 %.2f%%)" % (k, 100*v[0]/v[1], 100*v[2]/v[3]) for k, v in by.items()))
     print("   보기:", shown); print("   ", ex.most_common(30), flush=True)
-t = time.time(); print("받기", reader.download(), "%.1f초" % (time.time() - t), [(p.name, p.stat().st_size) for p in reader.folder().iterdir()])
-S = shots(); print(len(S), "장", QImage(S[0][0]).size())
-def apart(f): return reader.as_text(reader.read_apart(f))
-t = time.time(); apart(S[0][0]); print("한 장 따로 읽기 %.1f초" % (time.time() - t))
+
+FONTS = ["Malgun Gothic", "Noto Sans KR", "Nanum Gothic", "Nanum Myeongjo", "Gowun Dodum"]
+def shots2(fonts):
+    Path("set").mkdir(exist_ok=True); out = []
+    for (ti, t), f, (px, sc, dark) in itertools.product(enumerate(T), fonts, ((12, 1, 0), (14, 1, 1), (16, 1, 0), (14, 1.5, 1))):
+        bg, fg, pl = ("#1b1b1b", "#ececec", "#333") if dark else ("#fff", "#111", "#eee")
+        h = Path("set/%03d%s.html" % (len(out), f[:4].strip())).resolve(); g = h.with_suffix(".png")
+        h.write_text("<meta charset=utf-8><link rel=stylesheet href='https://fonts.googleapis.com/css2?family=%s'><style>body{margin:14px;background:%s;color:%s;font:%dpx/1.6 '%s'}span{background:%s;border-radius:9px;padding:2px 8px;font-size:.85em}p{margin:0 0 14px}</style>" % (f.replace(" ", "+"), bg, fg, px, f, pl) + "".join("<p>%s</p>" % re.sub(r"\[(.*?)\]", r"<span>\1</span>", html.escape(x)) for x in t), encoding="utf-8")
+        subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--virtual-time-budget=4000", "--force-device-scale-factor=%s" % sc, "--window-size=740,320", "--screenshot=%s" % g, h.as_uri()], capture_output=True, timeout=60)
+        out.append((str(g), f, "%dpx x%s" % (px, sc), " ".join(t).replace("[", "").replace("]", "")))
+    return out
+reader.download()
 P = [str(reader.folder() / p[0]) for p in reader.PARTS]
-R = reader.Reader(*P, letters.LETTERS); grade("인쇄용", S, lambda f: reader.as_text(R.lines(QImage(f))))
-hw = Path("hw/model")
-if hw.exists():
-    L = [""] + (hw / "ppocrv5_korean_dict.txt").read_text(encoding="utf-8").rstrip("\n").split("\n") + [" "]
-    R2 = reader.Reader(P[0], P[1], str(hw / "rec_korean_hw.onnx"), L); grade("손글씨용", S, lambda f: reader.as_text(R2.lines(QImage(f))))
-import ocr
-if len(sys.argv) > 1:
-    print("윈도우 언어", ocr.available_languages())
-    def old(f): return ocr.recognize_bytes(ocr._png_bytes(ocr._prepare(QImage(f))), "ko")
-    grade("윈도우 기본(지금)", S, old)
-    from PySide6.QtCore import Qt
-    def big(f):
-        im = QImage(f); im = im.scaled(im.width()*3, im.height()*3, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        if reader._is_dark(im): im.invertPixels()
-        return ocr.recognize_bytes(ocr._png_bytes(im), "ko")
-    grade("윈도우 기본(3배 확대)", S, big)
+font = sys.argv[1]
+S = shots2([font]); R = reader.Reader(*P, letters.LETTERS)
+grade(font, S, lambda f: reader.as_text(R.lines(QImage(f))))
+from math import log10
+rows = []
+for f, _a, _b, truth in S:
+    im = QImage(f).convertToFormat(QImage.Format_RGB32); dark = reader._is_dark(im); L = []
+    for rect in reader._find_lines(R.finder, im):
+        found, hints, crop, scale = reader._read_line(R.reader, R.letters, im, rect, dark)
+        gaps = reader._gaps(crop); blank = reader._gaps(crop.transformed(reader.QTransform().rotate(-90)))
+        tall = max(20., 42. - sum(b - a for a, b in blank)); L.append((rect, [x for x in found if x[0].strip()], hints, gaps, tall))
+    L = [l for l in reader._order(L)]
+    A = [c for c in truth if c != " "]; Z = [i + 1 < len(truth) and truth[i + 1] == " " for i, c in enumerate(truth) if c != " "]
+    B = [(x[0], l, n) for l in L for n, x in enumerate(l[1])]
+    for m in difflib.SequenceMatcher(None, A, [b[0] for b in B], autojunk=False).get_matching_blocks():
+        for j in range(m.size - 1):
+            p, q = B[m.b + j], B[m.b + j + 1]
+            if p[1] is not q[1]: continue
+            l = p[1]; a, b = l[1][p[2]], l[1][q[2]]
+            g = max([c - e for e, c in l[3] if a[1] - 2 <= (c + e) / 2 < b[1] + 2] or [0]) / l[4]
+            rows.append([round(g, 3), round(log10(max(max(l[2][a[3]:b[3] + 1]), 1e-7)), 2), int(a[0] == "1") + int(b[0] == "1"), int(Z[m.a + j])])
+c = collections.Counter(map(tuple, rows)); print("ROWS " + json.dumps([list(k) + [v] for k, v in c.items()], separators=(",", ":")))

@@ -355,6 +355,10 @@ def _order(lines):
 
 
 # ================================================================== 밖에서
+# 화면의 작은 따옴표는 굽은 쪽을 알아보기 어려워 짝이 어긋난다
+_QUOTES = str.maketrans("\u201c\u201d\u2018\u2019", "\"\"''")
+
+
 class Reader:
     """한 번 만들어 두고 계속 쓴다. 본 스레드가 아닌 곳에서 부를 것."""
 
@@ -388,7 +392,8 @@ class Reader:
                     x0 = max(0, word[0][1] - half) / scale + rect.left()
                     x1 = min(crop.width(), word[-1][1] + half) / scale \
                         + rect.left()
-                    words.append(("".join(f[0] for f in word),
+                    words.append(("".join(f[0] for f in word)
+                                  .translate(_QUOTES),
                                   (x0, float(rect.top() + top), x1 - x0,
                                    float(rect.height()))))
                 if words:
