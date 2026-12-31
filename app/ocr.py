@@ -156,7 +156,7 @@ def _language_name(tag):
     return known.get(tag, tag)
 
 
-def check() -> dict:
+def _check_windows() -> dict:
     """글자 인식이 준비돼 있는지 실제로 확인한다.
 
     설정 화면 경로를 안내하는 대신, 이 컴퓨터의 실제 상태를 읽는다.
@@ -215,6 +215,18 @@ def check() -> dict:
             "시작 메뉴에서 'Windows PowerShell' 을 오른쪽 클릭 → "
             "[관리자 권한으로 실행] 한 뒤 아래 한 줄을 붙여넣고 Enter:\n\n"
             "  %s\n\n끝나면 캡처도구를 껐다 켜 주세요." % INSTALL_COMMAND)
+    return report
+
+
+def check() -> dict:
+    """글자를 읽을 준비가 됐는지. 새 인식기가 있으면 그것부터 알린다."""
+    import reader
+    report = _check_windows()
+    if reader.ready():
+        report.update(ok=True, korean=True,
+                      summary="더 정확한 글자 인식이 준비돼 있습니다.",
+                      detail="한국어·영어·숫자를 읽습니다. 인터넷 없이 이 컴퓨터 "
+                             "안에서만 읽습니다.")
     return report
 
 

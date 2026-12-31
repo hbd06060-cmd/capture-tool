@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        font: [Malgun Gothic, Noto Sans KR, Nanum Gothic, Nanum Myeongjo, Gowun Dodum]
+        font: [Malgun Gothic, Noto Sans KR, IBM Plex Sans KR, Dotum, Batang]
     env:
       PYTHONUTF8: 1
     steps:

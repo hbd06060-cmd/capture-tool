@@ -316,9 +316,9 @@ def _with_spaces(found, hints, crop):
         while i < len(gaps) and middles[i] < two[1] + 2:
             wide = max(wide, gaps[i][1] - gaps[i][0])
             i += 1
-        wide = wide / tall - .1 * ((one[0] == "1") + (two[0] == "1"))
+        wide = wide / tall - .08 * ((one[0] == "1") + (two[0] == "1"))
         hint = max(hints[one[3]:two[3] + 1] or [0])
-        if wide + .04 * log10(max(hint, 1e-7)) > .104:
+        if wide + .08 * log10(max(hint, 1e-7)) > .171:
             words.append(word)
             word = []
         word.append(two)

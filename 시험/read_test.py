@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import collections, difflib, html, itertools, json, os, re, subprocess, sys, time
+import collections, difflib, html, itertools, os, re, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, "app")
 import reader, letters
@@ -19,7 +19,7 @@ def cer(a, b):
     return p[-1]
 Q = str.maketrans("”“’‘", "\"\"''")
 def shots():
-    Path("set").mkdir(exist_ok=True); out = []; ps = []
+    Path("set").mkdir(exist_ok=True); out = []
     for (ti, t), (px, sc), (bg, fg, pl) in itertools.product(enumerate(T), ((12, 1), (14, 1), (16, 1), (14, 1.5)), (("#1b1b1b", "#ececec", "#333"), ("#fff", "#111", "#eee"))):
         n = len(out); f = Path("set/%03d.html" % n).resolve(); g = f.with_suffix(".png")
         f.write_text("<meta charset=utf-8><style>body{margin:14px;background:%s;color:%s;font:%dpx/1.6 'Malgun Gothic'}span{background:%s;border-radius:9px;padding:2px 8px;font-size:.85em}p{margin:0 0 14px}</style>" % (bg, fg, px, pl) + "".join("<p>%s</p>" % re.sub(r"\[(.*?)\]", r"<span>\1</span>", html.escape(x)) for x in t), encoding="utf-8")
@@ -37,12 +37,12 @@ def grade(name, S, read):
             if op != "equal": ex[text[max(0, i-2):i] + "[" + text[i:j] + "→" + got[k:l] + "]" + text[j:j+2]] += 1
         shown = shown or got
     print("#", name, "%.1f초" % (time.time() - t0), " · ".join("%s %.2f%%(띄어쓰기 포함 %.2f%%)" % (k, 100*v[0]/v[1], 100*v[2]/v[3]) for k, v in by.items()))
-    print("   보기:", shown); print("   ", ex.most_common(30), flush=True)
+    print("   보기:", shown); print("   ", ex.most_common(22), flush=True)
 
 FONTS = ["Malgun Gothic", "Noto Sans KR", "Nanum Gothic", "Nanum Myeongjo", "Gowun Dodum"]
 def shots2(fonts):
     Path("set").mkdir(exist_ok=True); out = []
-    for (ti, t), f, (px, sc, dark) in itertools.product(enumerate(T), fonts, ((12, 1, 0), (14, 1, 1), (16, 1, 0), (14, 1.5, 1))):
+    for (ti, t), f, (px, sc, dark) in itertools.product(enumerate(T), fonts, ((13, 1, 1), (15, 1, 0), (18, 1, 1), (13, 1.25, 0), (15, 1.75, 1))):
         bg, fg, pl = ("#1b1b1b", "#ececec", "#333") if dark else ("#fff", "#111", "#eee")
         h = Path("set/%03d%s.html" % (len(out), f[:4].strip())).resolve(); g = h.with_suffix(".png")
         h.write_text("<meta charset=utf-8><link rel=stylesheet href='https://fonts.googleapis.com/css2?family=%s'><style>body{margin:14px;background:%s;color:%s;font:%dpx/1.6 '%s'}span{background:%s;border-radius:9px;padding:2px 8px;font-size:.85em}p{margin:0 0 14px}</style>" % (f.replace(" ", "+"), bg, fg, px, f, pl) + "".join("<p>%s</p>" % re.sub(r"\[(.*?)\]", r"<span>\1</span>", html.escape(x)) for x in t), encoding="utf-8")
@@ -52,24 +52,28 @@ def shots2(fonts):
 reader.download()
 P = [str(reader.folder() / p[0]) for p in reader.PARTS]
 font = sys.argv[1]
+T = [["회의는 오후 3시 30분에 시작하니 10분 전까지 와 주세요.", "준비물: 노트북, 충전기, 신분증 (없으면 입장 불가)", "늦으면 02-987-6543 으로 연락 바랍니다."],
+     ["설정 > 디스플레이 > 배율을 125%로 바꿔 보세요", "그래도 흐리면 그래픽 드라이버를 다시 설치하는 게 빨라요.", "자세한 건 [help.example.org] 를 참고하세요"],
+     ["어제 산 의자 진짜 편하다 ㅋㅋㅋ 허리가 안 아파", "근데 조립하는 데 두 시간 걸림 ㅠㅠ", "배송비 포함 189,000원이면 괜찮은 듯?"],
+     ["Python 3.12 설치 후 pip install requests 를 실행합니다.", "오류가 나면 C:\\Users 폴더의 권한을 확인하세요.", "Error 404: Page not found"]]
 S = shots2([font]); R = reader.Reader(*P, letters.LETTERS)
 grade(font, S, lambda f: reader.as_text(R.lines(QImage(f))))
-from math import log10
-rows = []
-for f, _a, _b, truth in S:
-    im = QImage(f).convertToFormat(QImage.Format_RGB32); dark = reader._is_dark(im); L = []
-    for rect in reader._find_lines(R.finder, im):
-        found, hints, crop, scale = reader._read_line(R.reader, R.letters, im, rect, dark)
-        gaps = reader._gaps(crop); blank = reader._gaps(crop.transformed(reader.QTransform().rotate(-90)))
-        tall = max(20., 42. - sum(b - a for a, b in blank)); L.append((rect, [x for x in found if x[0].strip()], hints, gaps, tall))
-    L = [l for l in reader._order(L)]
-    A = [c for c in truth if c != " "]; Z = [i + 1 < len(truth) and truth[i + 1] == " " for i, c in enumerate(truth) if c != " "]
-    B = [(x[0], l, n) for l in L for n, x in enumerate(l[1])]
-    for m in difflib.SequenceMatcher(None, A, [b[0] for b in B], autojunk=False).get_matching_blocks():
-        for j in range(m.size - 1):
-            p, q = B[m.b + j], B[m.b + j + 1]
-            if p[1] is not q[1]: continue
-            l = p[1]; a, b = l[1][p[2]], l[1][q[2]]
-            g = max([c - e for e, c in l[3] if a[1] - 2 <= (c + e) / 2 < b[1] + 2] or [0]) / l[4]
-            rows.append([round(g, 3), round(log10(max(max(l[2][a[3]:b[3] + 1]), 1e-7)), 2), int(a[0] == "1") + int(b[0] == "1"), int(Z[m.a + j])])
-c = collections.Counter(map(tuple, rows)); print("ROWS " + json.dumps([list(k) + [v] for k, v in c.items()], separators=(",", ":")))
+
+# 앱이 실제로 쓰는 길: 따로 띄워 읽기 · 단어 위치 · 그만두기 · 부품이 망가졌을 때
+if font == "Malgun Gothic":
+    from PySide6.QtCore import QCoreApplication, QTimer
+    import ocr
+    app = QCoreApplication([]); im = QImage(S[0][0])
+    def go(task, stop=None):
+        out = []; t = time.time()
+        task.finished.connect(lambda v: (out.append(v), app.quit())); task.failed.connect(lambda v: (out.append("실패: " + v), app.quit()))
+        task.start(); QTimer.singleShot(30000, app.quit)
+        if stop: QTimer.singleShot(stop, task.cancel); QTimer.singleShot(4000, app.quit)
+        app.exec(); return "%.1f초" % (time.time() - t), task.sharp, out
+    print("글", go(ocr.OcrTask(im)))
+    r = go(ocr.WordsTask(im)); print("단어", r[0], r[1], r[2][0][0][:4])
+    print("그만두기", go(ocr.OcrTask(im), 300), [f for f in os.listdir(os.environ["TEMP"]) if f.startswith("capturetool_ocr")])
+    f = reader.folder() / "onnxruntime.dll"; good = f.read_bytes(); f.write_bytes(bytes(len(good)))
+    print("망가진 부품", go(ocr.OcrTask(im))); f.write_bytes(good)
+    import ctypes
+    print("앱 폴더의 msvcp140", [str(p) for p in Path(sys.prefix).rglob("msvcp140.dll")][:3])
