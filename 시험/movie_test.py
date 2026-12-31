@@ -82,6 +82,17 @@ def work():
                 print("열기 하드웨어", hw, "품질", q, "됨", flush=True)
             except Exception as exc:
                 print("열기 하드웨어", hw, "품질", q, repr(exc), flush=True)
+    for w, h in ((1920, 1080), (2560, 1440), (3840, 2160)):
+        for hw in (0, 1):
+            m = movie.Movie(OUT / ("s%d%d.mp4" % (w, hw)), w, h, 30, hw, 1)
+            noise = os.urandom(w * 4 * 40) * (h // 40 + 2)
+            page = (ctypes.c_char * (len(noise))).from_buffer_copy(noise)
+            t = time.perf_counter()
+            for n in range(40):
+                m.add(ctypes.addressof(page) + n * w * 4 % (w * 160), n)
+            m.close()
+            print("속도 %dx%d 하드웨어 %d: 한 장 %.0fms" % (
+                w, h, hw, (time.perf_counter() - t) * 25), flush=True)
     root.after(0, root.destroy)
 
 

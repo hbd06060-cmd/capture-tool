@@ -36,7 +36,7 @@ class Worker(QThread):
     """찍는 일꾼. 화면이 멈칫하지 않게 따로 돈다."""
 
     ticked = Signal(float)
-    done = Signal(object, str)       # (초, 장 수, 너비, 높이) 또는 None, 오류 글
+    done = Signal(object, str)       # movie.record 의 값 또는 None, 오류 글
 
     def __init__(self, rect, path, parent=None):
         super().__init__(parent)

@@ -1016,6 +1016,8 @@ class CaptureApp(QObject):
         note = "%s  ·  %d × %d  ·  %s" % (
             record.clock_text(info[0]), info[2], info[3],
             record.size_text(os.path.getsize(path)))
+        if info[4]:
+            note += "\n도중에 문제가 생겨 여기까지만 담았습니다. (%s)" % info[4]
         if CONFIG["after_copy"]:             # 카톡·메일에 바로 붙여넣게
             data = QMimeData()
             data.setUrls([QUrl.fromLocalFile(path)])

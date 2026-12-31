@@ -84,6 +84,7 @@ def steps():
     print("1 단축키로 선택 화면", me.overlay is not None)
     yield from drag(100, 120, 701, 521)
     yield from click(button("녹화"))
+    at(400, 550 - 40)
     yield 3.5
     bar = me.recording.bar
     print("1 녹화 중", bar.clock.text(), bar.geometry().getRect(),
@@ -122,6 +123,23 @@ def steps():
     key(0x52)
     yield 1
     print("4 좁은 영역", me.recording, said[-1:])
+    import movie
+    real, seen = movie.Movie.add, [0]
+
+    def broken(self, bits, number):
+        seen[0] += 1
+        if seen[0] > 45:
+            raise OSError("디스크 가득 참 흉내")
+        real(self, bits, number)
+    movie.Movie.add = broken
+    me.toggle_record()
+    yield 1.2
+    yield from drag(200, 200, 600, 500)
+    key(0x52)
+    yield 4
+    print("4-2 도중에 문제", me.recording, said[-1:])
+    movie.Movie.add = real
+    toast.clear()
     me.toggle_record()
     yield 1.2
     yield from drag(200, 200, 600, 500)

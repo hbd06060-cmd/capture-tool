@@ -335,7 +335,8 @@ def open_movie(path, width, height, fps=FPS):
 def record(rect, path, stop, tick=None, fps=FPS, cursor=True):
     """rect(실제 픽셀)를 path 에 녹화한다. stop() 이 참이 되면 마무리한다.
 
-    tick(지난 초) 를 가끔 부른다. 돌려주는 값: (초, 장 수, 너비, 높이)
+    tick(지난 초) 를 가끔 부른다.
+    돌려주는 값: (초, 장 수, 너비, 높이, 도중에 멈춘 까닭 또는 빈 글자)
     """
     if not winutil.IS_WIN:
         raise MovieError("화면 녹화는 윈도우에서만 됩니다.")
@@ -351,10 +352,16 @@ def record(rect, path, stop, tick=None, fps=FPS, cursor=True):
         kernel.SetThreadExecutionState(0x80000003)   # 녹화 중 화면 안 꺼지게
         clock = ctypes.WinDLL("winmm")
         clock.timeBeginPeriod(1)                     # 장 사이를 고르게
-        begin, number, told = time.perf_counter(), 0, -1.0
+        begin, number, told, trouble = time.perf_counter(), 0, -1.0, ""
         while True:
             screen.grab()
-            movie.add(screen.bits, number)
+            try:
+                movie.add(screen.bits, number)
+            except OSError as exc:               # 디스크가 가득 찼다든지
+                if movie.count < fps:
+                    raise
+                trouble = str(exc)               # 여기까지라도 살린다
+                break
             spent = time.perf_counter() - begin
             if tick is not None and spent - told >= .2:
                 told = spent
@@ -368,13 +375,14 @@ def record(rect, path, stop, tick=None, fps=FPS, cursor=True):
                 time.sleep(wait)
         done, movie = movie, None
         done.close()
-        return (number + 1) / float(fps), done.count, size[0], size[1]
+        return ((number + 1) / float(fps), done.count, size[0], size[1],
+                trouble)
     except OSError as exc:
         raise MovieError("녹화하다 문제가 생겼습니다. (%s)" % exc)
     finally:
         try:
             if movie is not None:
-                movie.close()                        # 여기까지라도 살린다
+                movie.close()
         except OSError:
             pass
         screen.close()
