@@ -20,4 +20,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q PySide6-Essentials==6.8.1
+      - if: matrix.font == 'Malgun Gothic'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip -OutFile rt.zip
+          Expand-Archive rt.zip rt
+          pip install -q --target rt/site PySide6-Essentials==6.8.1
+          Add-Content rt/python312._pth "site"
       - run: python 시험/read_test.py "${{ matrix.font }}"

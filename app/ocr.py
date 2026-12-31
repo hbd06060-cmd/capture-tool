@@ -223,7 +223,10 @@ def check() -> dict:
     import reader
     report = _check_windows()
     if reader.ready():
-        report.update(ok=True, korean=True,
+        known = list(report.get("languages") or [])
+        if not any(tag.lower().startswith("ko") for tag in known):
+            known.insert(0, "ko")
+        report.update(languages=known, ok=True, korean=True,
                       summary="더 정확한 글자 인식이 준비돼 있습니다.",
                       detail="한국어·영어·숫자를 읽습니다. 인터넷 없이 이 컴퓨터 "
                              "안에서만 읽습니다.")

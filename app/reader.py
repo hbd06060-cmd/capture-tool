@@ -318,7 +318,8 @@ def _with_spaces(found, hints, crop):
             i += 1
         wide = wide / tall - .08 * ((one[0] == "1") + (two[0] == "1"))
         hint = max(hints[one[3]:two[3] + 1] or [0])
-        if wide + .08 * log10(max(hint, 1e-7)) > .171:
+        laugh = one[0] == two[0] and one[0] in "ㅋㅎㅠㅜㅡ"
+        if wide - .3 * laugh + .08 * log10(max(hint, 1e-7)) > .171:
             words.append(word)
             word = []
         word.append(two)
@@ -565,5 +566,7 @@ def _main(where, png):
 
 
 if __name__ == "__main__":
+    # 내장 파이썬은 파일이 있는 폴더를 알아서 찾지 않는다
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     _main(*sys.argv[1:3])
     os._exit(0)                             # 뒷정리는 윈도우에 맡긴다

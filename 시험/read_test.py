@@ -56,24 +56,28 @@ T = [["회의는 오후 3시 30분에 시작하니 10분 전까지 와 주세요
      ["설정 > 디스플레이 > 배율을 125%로 바꿔 보세요", "그래도 흐리면 그래픽 드라이버를 다시 설치하는 게 빨라요.", "자세한 건 [help.example.org] 를 참고하세요"],
      ["어제 산 의자 진짜 편하다 ㅋㅋㅋ 허리가 안 아파", "근데 조립하는 데 두 시간 걸림 ㅠㅠ", "배송비 포함 189,000원이면 괜찮은 듯?"],
      ["Python 3.12 설치 후 pip install requests 를 실행합니다.", "오류가 나면 C:\\Users 폴더의 권한을 확인하세요.", "Error 404: Page not found"]]
-S = shots2([font]); R = reader.Reader(*P, letters.LETTERS)
+S = shots2([font])[:20 if font == "Malgun Gothic" else None]; R = reader.Reader(*P, letters.LETTERS)
 grade(font, S, lambda f: reader.as_text(R.lines(QImage(f))))
 
-# 앱이 실제로 쓰는 길: 따로 띄워 읽기 · 단어 위치 · 그만두기 · 부품이 망가졌을 때
+
+from PySide6.QtCore import QCoreApplication, QTimer
+import ocr
+app = QCoreApplication([]); im = QImage(S[0][0])
+def go(task, stop=None):
+    out = []; t = time.time()
+    task.finished.connect(lambda v: (out.append(v), app.quit())); task.failed.connect(lambda v: (out.append("실패: " + v), app.quit()))
+    task.start(); QTimer.singleShot(30000, app.quit)
+    if stop: QTimer.singleShot(stop, task.cancel); QTimer.singleShot(4000, app.quit)
+    app.exec(); return "%.1f초" % (time.time() - t), task.sharp, out
 if font == "Malgun Gothic":
-    from PySide6.QtCore import QCoreApplication, QTimer
-    import ocr
-    app = QCoreApplication([]); im = QImage(S[0][0])
-    def go(task, stop=None):
-        out = []; t = time.time()
-        task.finished.connect(lambda v: (out.append(v), app.quit())); task.failed.connect(lambda v: (out.append("실패: " + v), app.quit()))
-        task.start(); QTimer.singleShot(30000, app.quit)
-        if stop: QTimer.singleShot(stop, task.cancel); QTimer.singleShot(4000, app.quit)
-        app.exec(); return "%.1f초" % (time.time() - t), task.sharp, out
+    sys.executable = str(Path("rt/pythonw.exe").resolve())
+    print("# 내장 파이썬", sys.executable, [p.name for p in Path("rt").rglob("msvcp140*")], Path("rt/python312._pth").read_text().split())
     print("글", go(ocr.OcrTask(im)))
     r = go(ocr.WordsTask(im)); print("단어", r[0], r[1], r[2][0][0][:4])
     print("그만두기", go(ocr.OcrTask(im), 300), [f for f in os.listdir(os.environ["TEMP"]) if f.startswith("capturetool_ocr")])
-    f = reader.folder() / "onnxruntime.dll"; good = f.read_bytes(); f.write_bytes(bytes(len(good)))
-    print("망가진 부품", go(ocr.OcrTask(im))); f.write_bytes(good)
-    import ctypes
-    print("앱 폴더의 msvcp140", [str(p) for p in Path(sys.prefix).rglob("msvcp140.dll")][:3])
+    import shutil
+    shutil.copytree(reader.folder(), "bad"); Path("bad/onnxruntime.dll").write_bytes(bytes(reader.PARTS[0][1]))
+    reader.folder = lambda: Path("bad").resolve()
+    print("망가진 부품: 준비됨", reader.ready(), go(ocr.OcrTask(im)))
+    try: reader.read_apart(S[0][0])
+    except reader.ReaderError as e: print("까닭:", e)
