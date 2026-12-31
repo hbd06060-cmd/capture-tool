@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Windows 내장 OCR로 이미지 속 글자를 추출한다.
+"""이미지 속 글자를 추출한다.
 
-별도 프로그램 설치 없이 Windows 10/11에 기본 포함된 인식 엔진을 사용한다.
+새 인식기(reader.py)의 부품을 받아 두었으면 그것으로 읽고, 아니면
+Windows 10/11에 기본 포함된 인식 엔진을 사용한다.
 한글 인식은 Windows 언어 설정에 한국어가 있으면 바로 동작한다.
 """
 import asyncio
+import os
 import threading
 
 from PySide6.QtCore import QBuffer, QObject, Qt, Signal
@@ -154,7 +156,7 @@ def _language_name(tag):
     return known.get(tag, tag)
 
 
-def check() -> dict:
+def _check_windows() -> dict:
     """글자 인식이 준비돼 있는지 실제로 확인한다.
 
     설정 화면 경로를 안내하는 대신, 이 컴퓨터의 실제 상태를 읽는다.
@@ -213,6 +215,21 @@ def check() -> dict:
             "시작 메뉴에서 'Windows PowerShell' 을 오른쪽 클릭 → "
             "[관리자 권한으로 실행] 한 뒤 아래 한 줄을 붙여넣고 Enter:\n\n"
             "  %s\n\n끝나면 캡처도구를 껐다 켜 주세요." % INSTALL_COMMAND)
+    return report
+
+
+def check() -> dict:
+    """글자를 읽을 준비가 됐는지. 새 인식기가 있으면 그것부터 알린다."""
+    import reader
+    report = _check_windows()
+    if reader.ready():
+        known = list(report.get("languages") or [])
+        if not any(tag.lower().startswith("ko") for tag in known):
+            known.insert(0, "ko")
+        report.update(languages=known, ok=True, korean=True,
+                      summary="더 정확한 글자 인식이 준비돼 있습니다.",
+                      detail="한국어·영어·숫자를 읽습니다. 인터넷 없이 이 컴퓨터 "
+                             "안에서만 읽습니다.")
     return report
 
 
@@ -280,31 +297,90 @@ def recognize(image: QImage, language_tag="") -> str:
     return recognize_bytes(_png_bytes(_prepare(image)), language_tag)
 
 
-class OcrTask(QObject):
-    """글자 인식을 별도 스레드에서 돌리고 결과를 알려 준다.
+def wants_reader(language_tag=""):
+    """새 인식기(reader.py)로 읽을 언어인지. 한국어·영어·숫자를 안다."""
+    return not language_tag or language_tag.lower()[:2] in ("ko", "en")
 
+
+class _ReadTask(QObject):
+    """따로 도는 스레드에서 읽는다. 새 인식기가 있으면 그것으로,
+
+    없거나 잘못되면 윈도우 기본 인식으로 읽는다.
     Qt 본 스레드에서 그냥 부르면 프로그램이 멈추기 때문에 반드시 이걸 쓴다.
     """
 
-    finished = Signal(str)
     failed = Signal(str)
+    with_boxes = False
 
     def __init__(self, image: QImage, language_tag="", parent=None):
         super().__init__(parent)
-        self._png = _png_bytes(_prepare(image))
+        if image.isNull():
+            raise OcrError("이미지가 없습니다.")
+        self._image = QImage(image)
         self._language = language_tag
         self._cancelled = False
         self._thread = None
+        self._process = None
+        self.sharp = False               # 새 인식기로 읽었는지
 
     def start(self):
         _launch(self)
 
     def cancel(self):
         self._cancelled = True
+        if self._process is not None:
+            try:
+                self._process.kill()
+            except OSError:
+                pass
+
+    def _hold(self, process):
+        self._process = process
+        if self._cancelled:
+            process.kill()
+
+    def _by_reader(self):
+        """새 인식기의 답. 쓸 수 없으면 None."""
+        import reader
+        if not wants_reader(self._language) or not reader.ready():
+            return None
+        import tempfile
+        handle, path = tempfile.mkstemp(".png", "capturetool_ocr_")
+        os.close(handle)
+        try:
+            with open(path, "wb") as out:
+                out.write(_png_bytes(self._image))
+            return reader.read_apart(path, self._hold)
+        except (reader.ReaderError, OSError, ValueError):
+            return None
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def _by_windows(self):
+        prepared = _prepare(self._image)
+        factor = prepared.width() / float(max(1, self._image.width()))
+        got = recognize_bytes(_png_bytes(prepared), self._language,
+                              self.with_boxes)
+        if not self.with_boxes:
+            return got
+        return [[(text, tuple(v / factor for v in box))
+                 for text, box in line] for line in got]
 
     def _run(self):
         try:
-            text = recognize_bytes(self._png, self._language)
+            lines = self._by_reader()
+            if self._cancelled:
+                return
+            if lines is None:
+                got = self._by_windows()
+            else:
+                import reader
+                self.sharp = True
+                got = [words for _rect, words in lines] if self.with_boxes \
+                    else reader.as_text(lines)
         except OcrError as exc:
             if not self._cancelled:
                 self.failed.emit(str(exc))
@@ -314,24 +390,33 @@ class OcrTask(QObject):
                 self.failed.emit("글자 인식에 실패했습니다.\n%s" % exc)
             return
         if not self._cancelled:
-            self.finished.emit(text)
+            self.finished.emit(got)
 
 
-class WordsTask(QObject):
+class OcrTask(_ReadTask):
+    """그림의 글자를 한 덩어리 글로. finished(str)"""
+
+    finished = Signal(str)
+
+
+class WordsTask(_ReadTask):
     """글자와 함께 단어마다 위치를 알아낸다 (개인정보 자동 가리기용).
 
     finished(list) — [[(단어, (x, y, w, h)), ...], ...]  원본 이미지 좌표
     """
 
     finished = Signal(object)
-    failed = Signal(str)
+    with_boxes = True
 
-    def __init__(self, image: QImage, language_tag="", parent=None):
+
+class FetchTask(QObject):
+    """새 인식기의 부품을 내려받는다. finished(오류 글, 없으면 빈 글자)"""
+
+    moved = Signal(float)
+    finished = Signal(str)
+
+    def __init__(self, parent=None):
         super().__init__(parent)
-        prepared = _prepare(image)
-        self._factor = prepared.width() / float(max(1, image.width()))
-        self._png = _png_bytes(prepared)
-        self._language = language_tag
         self._cancelled = False
         self._thread = None
 
@@ -342,18 +427,11 @@ class WordsTask(QObject):
         self._cancelled = True
 
     def _run(self):
+        import reader
         try:
-            lines = recognize_bytes(self._png, self._language, with_boxes=True)
-        except OcrError as exc:
-            if not self._cancelled:
-                self.failed.emit(str(exc))
-            return
+            reader.download(None, self.moved.emit, lambda: self._cancelled)
+            wrong = ""
         except Exception as exc:
-            if not self._cancelled:
-                self.failed.emit("글자 인식에 실패했습니다.\n%s" % exc)
-            return
-        factor = self._factor or 1.0
-        scaled = [[(text, (x / factor, y / factor, w / factor, h / factor))
-                   for text, (x, y, w, h) in line] for line in lines]
+            wrong = str(exc) or type(exc).__name__
         if not self._cancelled:
-            self.finished.emit(scaled)
+            self.finished.emit(wrong)

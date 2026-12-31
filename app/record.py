@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QRegion
 from PySide6.QtWidgets import QLabel, QWidget
 
+import gif
 import movie
 import theme
 import ui
@@ -55,6 +56,67 @@ class Worker(QThread):
                            % (type(exc).__name__, exc))
 
 
+class GifWorker(QThread):
+    """동영상을 GIF로 바꾸는 일꾼. done(경로, 정보, 오류 글)
+
+    그만두었으면 경로와 오류 글이 모두 비어 있다.
+    """
+
+    ticked = Signal(float)
+    done = Signal(str, object, str)
+
+    def __init__(self, source, seconds, parent=None):
+        super().__init__(parent)
+        self.source, self.seconds = source, seconds
+        self.enough = False
+
+    def cancel(self):
+        self.enough = True
+
+    def _place(self):
+        """동영상 옆, 같은 이름의 gif. 이미 있으면 번호를 붙인다."""
+        head = os.path.splitext(self.source)[0]
+        path, number = head + ".gif", 2
+        while os.path.exists(path):
+            path, number = "%s (%d).gif" % (head, number), number + 1
+        return path
+
+    def run(self):
+        path = self._place()
+        folder, name = os.path.split(path)
+        part = os.path.join(folder, "만드는 중 - " + name)
+        info, wrong = None, ""
+        try:
+            info = gif.convert(self.source, part, self.seconds,
+                               self.ticked.emit, lambda: self.enough)
+            if info:
+                settle(part, path)
+        except gif.GifError as exc:
+            wrong = str(exc)
+        except Exception as exc:
+            wrong = "GIF를 만들지 못했습니다. (%s: %s)" % (
+                type(exc).__name__, exc)
+        if wrong or not info:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            path = ""
+        self.done.emit(path, info, wrong)
+
+
+def settle(part, path):
+    """제 이름으로 바꾼다. 백신이 잠깐 붙들고 있을 수 있어 다시 해 본다."""
+    for left in range(9, -1, -1):
+        try:
+            os.replace(part, path)
+            return
+        except OSError:
+            if not left:
+                raise
+            time.sleep(.1)
+
+
 FLAGS = (Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool |
          Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus)
 
@@ -98,9 +160,10 @@ class Dot(QWidget):
 
 
 class Bar(ui.Pill):
-    """지난 시간과 [완료] [버리기]."""
+    """지난 시간과 [완료] [GIF로 저장] [버리기]."""
 
     stopped = Signal()
+    animated = Signal()
     dropped = Signal()
 
     def __init__(self, area, hotkey=""):
@@ -118,11 +181,14 @@ class Bar(ui.Pill):
         self.done = ui.IconButton("", "완료", "accept", self)
         self.done.setToolTip("녹화를 마치고 저장합니다"
                              + ("  (%s)" % hotkey if hotkey else ""))
+        self.gif = ui.IconButton("", "GIF로 저장", "deny", self)
+        self.gif.setToolTip("녹화를 마치고 GIF로도 저장합니다")
         self.drop = ui.IconButton("", "버리기", "deny", self)
         self.drop.setToolTip("저장하지 않고 그만둡니다")
-        for widget in (self.dot, self.clock, self.done, self.drop):
+        for widget in (self.dot, self.clock, self.done, self.gif, self.drop):
             self.row.addWidget(widget)
         self.done.clicked.connect(self.stopped.emit)
+        self.gif.clicked.connect(self.animated.emit)
         self.drop.clicked.connect(self.dropped.emit)
         self.adjustSize()
         self.move(self._spot(area))
@@ -147,6 +213,7 @@ class Bar(ui.Pill):
     def closing(self):
         self.clock.setText("저장하는 중")
         self.done.setEnabled(False)
+        self.gif.setEnabled(False)
         self.drop.setEnabled(False)
         self.adjustSize()
 
@@ -164,9 +231,11 @@ class Recording(QObject):
         head, tail = os.path.split(self.path)
         self.part = os.path.join(head, "녹화 중 - " + tail)
         self.keep = True
+        self.as_gif = False              # 마친 뒤 GIF로도 만들지
         self.outline = Outline(area)
         self.bar = Bar(area, hotkey)
         self.bar.stopped.connect(self.stop)
+        self.bar.animated.connect(self.stop_as_gif)
         self.bar.dropped.connect(self.discard)
         self.worker = Worker(rect, self.part, self)
         self.worker.ticked.connect(self.bar.tick)
@@ -194,6 +263,11 @@ class Recording(QObject):
             return
         self.worker.enough = True
         self.bar.closing()
+
+    def stop_as_gif(self):
+        if not self.worker.enough:
+            self.as_gif = True
+            self.stop()
 
     def discard(self):
         if not self.worker.enough:
@@ -226,11 +300,9 @@ class Recording(QObject):
         self.finished.emit(path, info, wrong)
 
     def _settle(self):
-        """제 이름으로 바꾼다. 백신이 잠깐 붙들고 있을 수 있어 다시 해 본다."""
-        for _ in range(10):
-            try:
-                os.replace(self.part, self.path)
-                return self.path
-            except OSError:
-                time.sleep(.1)
+        try:
+            settle(self.part, self.path)
+            return self.path
+        except OSError:
+            pass
         return self.part if os.path.isfile(self.part) else ""

@@ -183,8 +183,11 @@ def _hidden():
 
 
 def fetch_to_file(url, accept, dest: Path, timeout=TIMEOUT,
-                  limit=MAX_ZIP_BYTES, progress=None):
+                  limit=MAX_ZIP_BYTES, progress=None, headers=None):
     """주소의 내용을 dest 파일로 받는다. 받은 바이트 수를 돌려준다.
+
+    headers 를 주면 그것만 보낸다. GitHub 이 아닌 곳에서 받을 때는 꼭 주어야
+    접근 열쇠가 엉뚱한 곳으로 가지 않는다.
 
     dest 의 파일 이름은 영어·숫자로만 짓는다. curl 에 한글 경로를 넘기면
     컴퓨터 언어 설정에 따라 깨질 수 있어서, 폴더는 '작업 위치'로 넘기고
@@ -196,9 +199,9 @@ def fetch_to_file(url, accept, dest: Path, timeout=TIMEOUT,
         try:
             if parts is not None:
                 return _fetch_python(parts, url, accept, dest, timeout,
-                                     limit, progress)
+                                     limit, progress, headers)
             return _fetch_curl(curl, url, accept, dest, timeout, limit,
-                               progress)
+                               progress, headers)
         except Exception:
             # 실패하면 받다 만 파일(또는 오류 안내문)을 남기지 않는다
             try:
@@ -212,9 +215,10 @@ def fetch_to_file(url, accept, dest: Path, timeout=TIMEOUT,
         "(윈도우 10 의 아주 옛 버전이면 curl 이 들어 있지 않습니다)")
 
 
-def _fetch_python(parts, url, accept, dest, timeout, limit, progress):
+def _fetch_python(parts, url, accept, dest, timeout, limit, progress,
+                  headers=None):
     ssl, request, error = parts
-    head = _headers()
+    head = _headers() if headers is None else dict(headers)
     head["Accept"] = accept
     try:
         response = request.urlopen(request.Request(url, headers=head),
@@ -247,8 +251,9 @@ def _fetch_python(parts, url, accept, dest, timeout, limit, progress):
     return got
 
 
-def _fetch_curl(curl, url, accept, dest, timeout, limit, progress):
-    head = _headers()
+def _fetch_curl(curl, url, accept, dest, timeout, limit, progress,
+                headers=None):
+    head = _headers() if headers is None else dict(headers)
     head["Accept"] = accept
     command = [curl, "-sS", "-L", "--connect-timeout", "15",
                "--max-time", str(int(timeout)),
